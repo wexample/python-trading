@@ -1,0 +1,559 @@
+{
+    "name": "fill",
+    "type": "class",
+    "description": "One execution on an account, as its broker reported it\n(symfony-remote-market-broker's `AccountFill`), kept by the account's\nengine: every one of them, whoever placed its order. One of an order of the\njournal says which (`order`); one without is the account's owner's, by hand\nat the broker — what the account holds beyond what the engine sent.\n`externalId` is the broker's own: a fill read twice is written once.\nExported with its table and columns (assets/data/entity/fill.json):\nwexample-trading writes it through the entity it generates from it.",
+    "properties": [
+        {
+            "name": "id",
+            "type": "Symfony\\Component\\Uid\\Uuid",
+            "orm": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            }
+        },
+        {
+            "name": "account",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "order",
+            "type": "Order",
+            "nullable": true,
+            "default": null,
+            "orm": {
+                "kind": "association",
+                "association_type": "many_to_one",
+                "target_entity": "Wexample\\SymfonyTrading\\Entity\\Order",
+                "target": "order",
+                "mapped_by": null,
+                "inversed_by": null,
+                "is_owning_side": true,
+                "orphan_removal": false,
+                "cascade": [],
+                "fetch": 2,
+                "join_columns": [
+                    {
+                        "name": "order_id",
+                        "referenced_column_name": "id",
+                        "nullable": true,
+                        "unique": false,
+                        "on_delete": "SET NULL"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "externalId",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "external_id",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 128
+            }
+        },
+        {
+            "name": "externalOrderId",
+            "type": "string",
+            "nullable": true,
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "external_order_id",
+                "type": "string",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "symbol",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "symbol",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "side",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "side",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 8
+            }
+        },
+        {
+            "name": "quantity",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "quantity",
+                "type": "decimal",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            }
+        },
+        {
+            "name": "price",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "price",
+                "type": "decimal",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            }
+        },
+        {
+            "name": "fee",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "fee",
+                "type": "decimal",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            }
+        },
+        {
+            "name": "feeCurrencyCode",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "fee_currency_code",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            }
+        },
+        {
+            "name": "realizedPnl",
+            "type": "string",
+            "nullable": true,
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "realized_pnl",
+                "type": "decimal",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            }
+        },
+        {
+            "name": "dateExecuted",
+            "type": "DateTimeImmutable",
+            "orm": {
+                "kind": "field",
+                "column": "date_executed",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        {
+            "name": "booked",
+            "type": "bool",
+            "default": false,
+            "orm": {
+                "kind": "field",
+                "column": "booked",
+                "type": "boolean",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        }
+    ],
+    "methods": [
+        {
+            "type": "method",
+            "name": "__construct"
+        },
+        {
+            "type": "method",
+            "name": "buildEntityPath",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "className"
+                }
+            ],
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityKeyName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityShortName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getId",
+            "return": {
+                "type": "Symfony\\Component\\Uid\\Uuid"
+            }
+        },
+        {
+            "type": "method",
+            "name": "setId",
+            "parameters": [
+                {
+                    "type": "Symfony\\Component\\Uid\\Uuid",
+                    "name": "id"
+                }
+            ],
+            "return": {
+                "type": "void"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getTableizedName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getCamelName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getAccount",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getOrder",
+            "return": {
+                "type": "Order"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getExternalId",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getExternalOrderId",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getSymbol",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getSide",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getQuantity",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getPrice",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getFee",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getFeeCurrencyCode",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getRealizedPnl",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getDateExecuted",
+            "return": {
+                "type": "DateTimeImmutable"
+            }
+        },
+        {
+            "type": "method",
+            "name": "isBooked",
+            "return": {
+                "type": "bool"
+            }
+        }
+    ],
+    "orm": {
+        "class": "Wexample\\SymfonyTrading\\Entity\\Fill",
+        "table": "trading_fill",
+        "identifier": [
+            "id"
+        ],
+        "indexes": {
+            "trading_fill_idx_account_date": {
+                "columns": [
+                    "account",
+                    "date_executed"
+                ]
+            }
+        },
+        "unique_constraints": {
+            "trading_fill_uniq_account_external_id": {
+                "columns": [
+                    "account",
+                    "external_id"
+                ]
+            }
+        },
+        "fields": {
+            "id": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            },
+            "account": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "externalId": {
+                "kind": "field",
+                "column": "external_id",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 128
+            },
+            "externalOrderId": {
+                "kind": "field",
+                "column": "external_order_id",
+                "type": "string",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "symbol": {
+                "kind": "field",
+                "column": "symbol",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "side": {
+                "kind": "field",
+                "column": "side",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 8
+            },
+            "quantity": {
+                "kind": "field",
+                "column": "quantity",
+                "type": "decimal",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            },
+            "price": {
+                "kind": "field",
+                "column": "price",
+                "type": "decimal",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            },
+            "fee": {
+                "kind": "field",
+                "column": "fee",
+                "type": "decimal",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            },
+            "feeCurrencyCode": {
+                "kind": "field",
+                "column": "fee_currency_code",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            },
+            "realizedPnl": {
+                "kind": "field",
+                "column": "realized_pnl",
+                "type": "decimal",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "precision": 36,
+                "scale": 18
+            },
+            "dateExecuted": {
+                "kind": "field",
+                "column": "date_executed",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            },
+            "booked": {
+                "kind": "field",
+                "column": "booked",
+                "type": "boolean",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        "associations": {
+            "order": {
+                "kind": "association",
+                "association_type": "many_to_one",
+                "target_entity": "Wexample\\SymfonyTrading\\Entity\\Order",
+                "target": "order",
+                "mapped_by": null,
+                "inversed_by": null,
+                "is_owning_side": true,
+                "orphan_removal": false,
+                "cascade": [],
+                "fetch": 2,
+                "join_columns": [
+                    {
+                        "name": "order_id",
+                        "referenced_column_name": "id",
+                        "nullable": true,
+                        "unique": false,
+                        "on_delete": "SET NULL"
+                    }
+                ]
+            }
+        }
+    }
+}

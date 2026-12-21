@@ -8,7 +8,14 @@ version = "1.0.1"
 authors = [{name = "weeger", email = "contact@wexample.com"}]
 requires-python = ">=3.10"
 classifiers = ["Programming Language :: Python :: 3", "License :: OSI Approved :: MIT License", "Operating System :: OS Independent"]
-dependencies = []
+dependencies = [
+    "attrs>=23.1.0",
+    "sqlalchemy>=2,<3",
+    "uuid-utils>=0.11",
+    "wexample-helpers>=20.14.0",
+    "wexample-orm>=2.1.7",
+    "wexample-remote-market-broker>=1.0.1",
+]
 
 [project.readme]
 file = "README.md"
@@ -21,6 +28,7 @@ text = "MIT"
 dev = [
     "pytest",
     "pytest-cov",
+    "wexample-remote>=1.2.7",
 ]
 
 [tool.setuptools.packages.find]

@@ -1,0 +1,508 @@
+{
+    "name": "order_intent",
+    "type": "class",
+    "description": "What is asked of an account's engine about one lot: open it, close it, rest\nthe prices it is to close at at the broker. Whoever decides — a page, a\nstrategy — writes one and nothing else: it never touches the lot, an order\nor the broker. The account's engine, the only one acting on that account,\nreads the intents waiting and says how each ended.\nAn intent is inserted, never changed by who wrote it: two deciders asking at\nthe same moment write two rows, and neither undoes what the engine wrote in\nbetween.\n`account` and `subject` are the application's own names — the account an\nengine runs for, the lot it keeps —: this package knows neither.\nExported with its table and columns (assets/data/entity/order_intent.json):\nwexample-trading reads and writes it through the entity it generates from\nit.",
+    "properties": [
+        {
+            "name": "id",
+            "type": "Symfony\\Component\\Uid\\Uuid",
+            "orm": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            }
+        },
+        {
+            "name": "account",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "subject",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "subject",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "action",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "action",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            }
+        },
+        {
+            "name": "parameters",
+            "type": "array",
+            "description": "scalar|null>",
+            "default": [],
+            "orm": {
+                "kind": "field",
+                "column": "parameters",
+                "type": "json",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        {
+            "name": "source",
+            "type": "string",
+            "nullable": true,
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "source",
+                "type": "string",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 32
+            }
+        },
+        {
+            "name": "status",
+            "type": "string",
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "status",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            }
+        },
+        {
+            "name": "reason",
+            "type": "string",
+            "nullable": true,
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "reason",
+                "type": "text",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        {
+            "name": "dateCreated",
+            "type": "DateTimeImmutable",
+            "orm": {
+                "kind": "field",
+                "column": "date_created",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        {
+            "name": "dateClosed",
+            "type": "DateTimeImmutable",
+            "nullable": true,
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "date_closed",
+                "type": "datetime_immutable",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        }
+    ],
+    "methods": [
+        {
+            "type": "method",
+            "name": "buildEntityPath",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "className"
+                }
+            ],
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityKeyName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityShortName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getId",
+            "return": {
+                "type": "Symfony\\Component\\Uid\\Uuid"
+            }
+        },
+        {
+            "type": "method",
+            "name": "setId",
+            "parameters": [
+                {
+                    "type": "Symfony\\Component\\Uid\\Uuid",
+                    "name": "id"
+                }
+            ],
+            "return": {
+                "type": "void"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getTableizedName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getCamelName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "__construct",
+            "description": "",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "account"
+                },
+                {
+                    "type": "string",
+                    "name": "subject"
+                },
+                {
+                    "type": "OrderIntentAction",
+                    "name": "action"
+                },
+                {
+                    "type": "array",
+                    "name": "parameters",
+                    "default": []
+                },
+                {
+                    "type": "string",
+                    "name": "source",
+                    "optional": true,
+                    "default": null
+                }
+            ]
+        },
+        {
+            "type": "method",
+            "name": "open",
+            "description": "The lot opened, at the market.",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "account"
+                },
+                {
+                    "type": "string",
+                    "name": "subject"
+                },
+                {
+                    "type": "string",
+                    "name": "source",
+                    "optional": true,
+                    "default": null
+                }
+            ],
+            "return": {
+                "type": "self"
+            }
+        },
+        {
+            "type": "method",
+            "name": "close",
+            "description": "The lot closed, at the market.",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "account"
+                },
+                {
+                    "type": "string",
+                    "name": "subject"
+                },
+                {
+                    "type": "string",
+                    "name": "source",
+                    "optional": true,
+                    "default": null
+                }
+            ],
+            "return": {
+                "type": "self"
+            }
+        },
+        {
+            "type": "method",
+            "name": "rest",
+            "description": "The prices the lot is to close at at the broker, both said each time:\none left null rests no more.",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "account"
+                },
+                {
+                    "type": "string",
+                    "name": "subject"
+                },
+                {
+                    "type": "string",
+                    "name": "stop"
+                },
+                {
+                    "type": "string",
+                    "name": "target"
+                },
+                {
+                    "type": "string",
+                    "name": "source",
+                    "optional": true,
+                    "default": null
+                }
+            ],
+            "return": {
+                "type": "self"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getAccount",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getSubject",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getAction",
+            "return": {
+                "type": "OrderIntentAction"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getParameters",
+            "description": "",
+            "return": {
+                "type": "array",
+                "description": "scalar|null>"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getSource",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getStatus",
+            "return": {
+                "type": "OrderIntentStatus"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getReason",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getDateCreated",
+            "return": {
+                "type": "DateTimeImmutable"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getDateClosed",
+            "return": {
+                "type": "DateTimeImmutable"
+            }
+        }
+    ],
+    "orm": {
+        "class": "Wexample\\SymfonyTrading\\Entity\\OrderIntent",
+        "table": "trading_order_intent",
+        "identifier": [
+            "id"
+        ],
+        "indexes": {
+            "trading_order_intent_idx_account_status": {
+                "columns": [
+                    "account",
+                    "status"
+                ]
+            },
+            "trading_order_intent_idx_subject": {
+                "columns": [
+                    "subject"
+                ]
+            }
+        },
+        "unique_constraints": [],
+        "fields": {
+            "id": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            },
+            "account": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "subject": {
+                "kind": "field",
+                "column": "subject",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "action": {
+                "kind": "field",
+                "column": "action",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            },
+            "parameters": {
+                "kind": "field",
+                "column": "parameters",
+                "type": "json",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            },
+            "source": {
+                "kind": "field",
+                "column": "source",
+                "type": "string",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 32
+            },
+            "status": {
+                "kind": "field",
+                "column": "status",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            },
+            "reason": {
+                "kind": "field",
+                "column": "reason",
+                "type": "text",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false
+            },
+            "dateCreated": {
+                "kind": "field",
+                "column": "date_created",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            },
+            "dateClosed": {
+                "kind": "field",
+                "column": "date_closed",
+                "type": "datetime_immutable",
+                "nullable": true,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        "associations": []
+    }
+}
