@@ -106,16 +106,29 @@ def test_what_was_asked_and_rested_nowhere_is_rested_by_the_engine_and_a_stray_o
     assert account.sent("cancel_order") == 0
 
 
-def test_what_was_asked_before_the_account_was_taken_over_is_acted_on_by_no_one(account: Harness) -> None:
+def test_what_was_asked_before_the_account_was_the_engine_s_is_acted_on_by_no_one(account: Harness) -> None:
     lot_id = account.left_by_another("BTC", "long", "0.5")
+    other = account.left_by_another("ETH", "long", "4")
     # Asked of whatever ran the account before, and never answered.
     account.ask_close(lot_id)
+    account.clock.pass_seconds(60)
+    given = account.clock.now
+    account.clock.pass_seconds(5)
+    # Asked since the account is the engine's, before its first step.
+    account.ask_close(other)
+    taking = takeover(account)
+    assert not taking.taken()
 
-    takeover(account).apply()
+    taking.apply(asked_before=given)
     account.restart()
     account.run(30)
 
-    [intent] = account.intents(lot_id)
-    assert (intent.status, intent.reason) == ("superseded", "Asked before the engine held the account.")
+    assert taking.taken()
+    [stale] = account.intents(lot_id)
+    assert (stale.status, stale.reason) == ("superseded", "Asked before the engine held the account.")
     assert account.lot(lot_id).status == "open"
+    assert (account.intents(other)[0].status, account.lot(other).status) == ("done", "closed")
     assert account.held() == {"BTC": Decimal("0.5")}
+    # Started again later, it ends nothing that was asked since.
+    account.ask_close(lot_id)
+    assert taking.end_stale(given) == 0

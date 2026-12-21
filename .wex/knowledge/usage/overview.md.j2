@@ -75,17 +75,22 @@ An account something else has been running is not started on cold: its lots are 
 
 ```python
 takeover = AccountTakeover(account="…", broker=broker, lots=MyLotStore(), sessions=session_factory.create_session)
-takeover.plan()    # what it would do, nothing written
-takeover.apply()   # once
+takeover.plan()                               # what it would do, nothing written
+if not takeover.taken():
+    takeover.apply(asked_before=held_since)   # once: the journal knows the account from then on
+else:
+    takeover.end_stale(held_since)
 ```
 
-`apply()` writes in the journal the orders resting at the broker for the lots open, each under the name it already has there — an order named by its sender, only reducing, waiting for a trigger, on the lot's market, closing its side, for what it holds, the nearest the price the lot asks —; keeps the account's recent fills as counted already; writes what the broker holds beyond the lots as held by hand; and ends what was asked before as superseded. It sends nothing: an order resting for no lot is told and left.
+`apply()` writes in the journal the orders resting at the broker for the lots open, each under the name it already has there — an order named by its sender, only reducing, waiting for a trigger, on the lot's market, closing its side, for what it holds, the nearest the price the lot asks —; keeps the account's recent fills as counted already; writes what the broker holds beyond the lots as held by hand; and ends as superseded what was asked before `asked_before` — before the account was the engine's — and never answered. It sends nothing: an order resting for no lot is told and left.
 
 The engine started next finds its resting orders and rests none again; a price asked that nothing rested at, it rests.
 
 ## Paper accounts
 
 A `PaperBroker` (`wexample-remote-market-broker`) given an `OrmPaperLedger` keeps its account in `trading_paper_ledger`: started again, it holds what it held, each resting order under the name the engine gave it — which is what lets the engine find them.
+
+A simulated account taken over has nothing at any broker to be read: `PaperBroker.seed()` makes one never opened hold what its lots hold, each at its entry price, before the engine's first step — the books and the account then agree, and the prices the lots ask are rested by the engine.
 
 ## What a step does
 

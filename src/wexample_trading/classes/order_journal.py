@@ -49,6 +49,13 @@ class OrderJournal(BaseClass):
             select(func.count()).select_from(Order).where(Order.account == self.account, Order.status == OrderJournalStatus.SENT.value)
         ) > 0
 
+    def knows_account(self, session: Session) -> bool:
+        """Whether anything of the account was ever written: an order, or a fill."""
+        return (
+            session.scalar(select(func.count()).select_from(Order).where(Order.account == self.account)) > 0
+            or session.scalar(select(func.count()).select_from(Fill).where(Fill.account == self.account)) > 0
+        )
+
     def orders_of(self, session: Session, subject: str) -> list[Order]:
         """Every order sent for one lot, the oldest first."""
         return list(session.scalars(select(Order).where(Order.account == self.account, Order.subject == subject).order_by(Order.id)))

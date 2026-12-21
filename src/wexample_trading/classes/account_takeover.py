@@ -38,8 +38,8 @@ class AccountTakeover(BaseClass):
       whoever's they were.
     - What the broker holds beyond the lots is written as held by hand, so that
       the books say what the broker holds from the first step on.
-    - What was asked before and not answered is ended: an engine taking an
-      account over acts on nothing decided before it.
+    - What was asked before the account was the engine's and not answered is
+      ended: an engine acts on nothing decided before it was given the account.
 
     `plan()` reads and writes nothing: what taking the account over would do,
     to look at as long before as wanted. `apply()` does it, once, with no engine
@@ -80,18 +80,40 @@ class AccountTakeover(BaseClass):
             "pending": pending,
         }
 
-    def apply(self) -> dict[str, Any]:
-        """The account taken over: what `plan()` said, written."""
+    def taken(self) -> bool:
+        """Whether the journal already knows the account: an order or a fill of it is
+        there. One it knows is not taken over again."""
+        journal = OrderJournal(account=self.account)
+        with self.sessions() as session:
+            return journal.knows_account(session)
+
+    def end_stale(self, asked_before: datetime) -> int:
+        """What was asked before that moment — before the account was the engine's —
+        and never answered, ended: how many. Asked of whatever ran the account
+        then, it is not the engine's to act on, however long after."""
+        at = self.clock().astimezone(UTC).replace(tzinfo=None)
+        before = asked_before.astimezone(UTC).replace(tzinfo=None) if asked_before.tzinfo is not None else asked_before
+        journal = OrderJournal(account=self.account)
+        with self.sessions() as session:
+            stale = [intent for intent in journal.pending_intents(session) if intent.dateCreated < before]
+            for intent in stale:
+                intent.status = OrderIntentStatus.SUPERSEDED.value
+                intent.reason = "Asked before the engine held the account."
+                intent.dateClosed = at
+            session.commit()
+        return len(stale)
+
+    def apply(self, asked_before: datetime | None = None) -> dict[str, Any]:
+        """The account taken over: what `plan()` said, written; and what was asked
+        before `asked_before`, ended."""
         plan = self.plan()
         now = self.clock()
         at = now.astimezone(UTC).replace(tzinfo=None)
         fills = self.broker.read_fills(now - timedelta(seconds=self.FILLS_BACK)) if isinstance(self.broker, AbstractFillReader) else []
+        if asked_before is not None:
+            self.end_stale(asked_before)
         journal = OrderJournal(account=self.account)
         with self.sessions() as session:
-            for intent in journal.pending_intents(session):
-                intent.status = OrderIntentStatus.SUPERSEDED.value
-                intent.reason = "Asked before the engine held the account."
-                intent.dateClosed = at
             resting: dict[str, dict[str, Decimal | None]] = {}
             adopted: dict[str, Any] = {}
             for lot, purpose, order in plan["matched"]:
