@@ -1,0 +1,230 @@
+{
+    "name": "engine_account",
+    "type": "class",
+    "description": "An account an engine may run for, and how (`hold`): the one setting that\nsays who acts on it. Set by the application — its operator —, read by\neverything else: whoever decides writes an intent for an account held and\nnothing for one that is not, and whatever starts engines starts one for each\naccount observed or held.\nAn account with no row is not held.\nExported with its table and columns (assets/data/entity/engine_account.json):\nwexample-trading reads it through the entity it generates from it.",
+    "properties": [
+        {
+            "name": "id",
+            "type": "Symfony\\Component\\Uid\\Uuid",
+            "orm": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            }
+        },
+        {
+            "name": "account",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "hold",
+            "type": "string",
+            "default": null,
+            "orm": {
+                "kind": "field",
+                "column": "hold",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            }
+        },
+        {
+            "name": "dateUpdated",
+            "type": "DateTimeImmutable",
+            "orm": {
+                "kind": "field",
+                "column": "date_updated",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        }
+    ],
+    "methods": [
+        {
+            "type": "method",
+            "name": "buildEntityPath",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "className"
+                }
+            ],
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityKeyName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityShortName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getId",
+            "return": {
+                "type": "Symfony\\Component\\Uid\\Uuid"
+            }
+        },
+        {
+            "type": "method",
+            "name": "setId",
+            "parameters": [
+                {
+                    "type": "Symfony\\Component\\Uid\\Uuid",
+                    "name": "id"
+                }
+            ],
+            "return": {
+                "type": "void"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getTableizedName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getCamelName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "__construct",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "account"
+                },
+                {
+                    "type": "EngineHold",
+                    "name": "hold",
+                    "default": null
+                }
+            ]
+        },
+        {
+            "type": "method",
+            "name": "getAccount",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getHold",
+            "return": {
+                "type": "EngineHold"
+            }
+        },
+        {
+            "type": "method",
+            "name": "setHold",
+            "parameters": [
+                {
+                    "type": "EngineHold",
+                    "name": "hold"
+                }
+            ],
+            "return": {
+                "type": "void"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getDateUpdated",
+            "return": {
+                "type": "DateTimeImmutable"
+            }
+        }
+    ],
+    "orm": {
+        "class": "Wexample\\SymfonyTrading\\Entity\\EngineAccount",
+        "table": "trading_engine_account",
+        "identifier": [
+            "id"
+        ],
+        "indexes": [],
+        "unique_constraints": {
+            "trading_engine_account_uniq_account": {
+                "columns": [
+                    "account"
+                ]
+            }
+        },
+        "fields": {
+            "id": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            },
+            "account": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "hold": {
+                "kind": "field",
+                "column": "hold",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 16
+            },
+            "dateUpdated": {
+                "kind": "field",
+                "column": "date_updated",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        "associations": []
+    }
+}

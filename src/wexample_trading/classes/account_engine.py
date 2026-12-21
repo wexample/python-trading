@@ -58,7 +58,7 @@ from wexample_trading.enums.order_intent_status import OrderIntentStatus
 from wexample_trading.enums.order_journal_status import OrderJournalStatus
 from wexample_trading.enums.order_purpose import OrderPurpose
 from wexample_trading.exception.broker_silent_exception import BrokerSilentException
-from wexample_trading.helper.lots import average_price, net_of, opening_quantity, reduces, to_step
+from wexample_trading.helper.lots import average_price, book_of, books_of, differing_books, held_of, opening_quantity, reduces, to_step
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -285,6 +285,8 @@ class AccountEngine(BaseClass):
         if gained <= self.settings.dust:
             # What a database rounds a quantity by is no fill.
             gained = Decimal(0)
+        # Its lot as it stood before this answer: a store reading what a lot holds from the journal has not counted it yet.
+        lot = self.lots.find(session, self.account, order.subject) if order.subject is not None else None
         order.externalId = held.external_id or order.externalId
         order.filledQuantity = held.filled_quantity
         order.averagePrice = held.average_price
@@ -295,7 +297,6 @@ class AccountEngine(BaseClass):
             replaced = self._journal.find_by_client_order_id(session, order.replacedClientOrderId)
             if replaced is not None and replaced.status in LIVE_ORDER_STATUSES:
                 self._end_order(session, replaced, OrderJournalStatus.CANCELLED, REASON_REPLACED, at)
-        lot = self.lots.find(session, self.account, order.subject) if order.subject is not None else None
         if held.status is OrderStatus.OPEN:
             order.status = OrderJournalStatus.OPEN.value
         else:
@@ -372,27 +373,16 @@ class AccountEngine(BaseClass):
     # What is held
 
     def _book(self, symbol: str, side: PositionSide | None) -> str:
-        """Where a holding is summed at the broker: its market, or one side of it on an account holding both."""
-        return symbol if self.position_mode is PositionMode.NET or side is None else f"{symbol}|{side.value}"
+        return book_of(self.position_mode, symbol, side)
 
     def _nets(self, lots: list[Lot]) -> dict[str, Decimal]:
-        """What the books say the account holds, by book: the lots held, each counted its way."""
-        nets: dict[str, list[Decimal]] = {}
-        for lot in lots:
-            if lot.status in HELD_LOT_STATUSES:
-                nets.setdefault(self._book(lot.symbol, lot.side), []).append(lot.signed_quantity())
-        return {book: net_of(quantities) for book, quantities in nets.items()}
+        return books_of(lots, self.position_mode)
 
     def _differing(self, held: dict[str, Decimal]) -> dict[str, tuple[Decimal, Decimal]]:
         """The books the broker holds otherwise than they say: what it holds, what they say."""
         with self.sessions() as session:
             books = self._nets(self.lots.find_working(session, self.account))
-        differing = {}
-        for book in set(books) | set(held):
-            at_broker, said = held.get(book, Decimal(0)), books.get(book, Decimal(0))
-            if abs(at_broker - said) > self.settings.dust * max(Decimal(1), abs(at_broker)):
-                differing[book] = (at_broker, said)
-        return differing
+        return differing_books(held, books, self.settings.dust)
 
     def _watch(self, now: datetime) -> None:
         """What the broker holds read against the books. Where they differ, an order
@@ -401,10 +391,7 @@ class AccountEngine(BaseClass):
         still differs past `mismatch_grace` is told, and nothing more is opened."""
         stamp = now.timestamp()
         self._watched_at = stamp
-        held: dict[str, Decimal] = {}
-        for position in self._reach(self.broker.read_positions):
-            book = self._book(position.symbol, position.side)
-            held[book] = held.get(book, Decimal(0)) + position.signed_quantity()
+        held = held_of(self._reach(self.broker.read_positions), self.position_mode)
         differing = self._differing(held)
         if differing:
             symbols = {book.split("|")[0] for book in differing}

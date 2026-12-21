@@ -6,6 +6,10 @@
 | `Lot`, `AbstractLotStore` | What the engine reads of an application's lots, and how it writes them |
 | `AccountEngine` | One account's engine |
 | `EngineSettings`, `ActionBudget` | Its pacing |
+| `EngineAccount`, `EngineAccounts`, `EngineHold` | How each account is held: who acts on it |
+| `AccountLock` | What keeps an account to one engine |
+| `AccountObserver`, `AccountTakeover` | An account watched, then taken over, from whatever ran it before |
+| `PaperLedger`, `OrmPaperLedger` | A simulated account kept in the database |
 
 ## Who writes what
 
@@ -43,7 +47,45 @@ while True:
 
 `step()` is safe to call as often as wanted: with nothing to do it reads the database and sends nothing. `hint(client_order_id)` says something happened to an order at the broker — its stream said so —: the order is read back at the next step. A hint carries nothing but where to look.
 
-One engine by account, and only one: nothing here keeps two processes from running the same account. Whoever starts engines takes a lock first.
+One engine by account, and only one. Whoever starts an engine takes the account's lock first, and starts nothing without it:
+
+```python
+lock = AccountLock(account="…", engine=session_factory.get_engine())
+if not lock.acquire():
+    raise SystemExit("Another engine runs this account.")
+```
+
+It is a PostgreSQL advisory lock held by a connection of its own: a process that dies gives it back with its connection.
+
+## Who acts on an account
+
+`trading_engine_account` says how each account is held (`EngineHold`), set by the application's operator and read by everything else through `EngineAccounts`:
+
+- `none`, or no row: no engine — whatever ran the account before still does;
+- `observing`: an `AccountObserver` reads the account and says what it sees, acting on nothing;
+- `holding`: an `AccountEngine` is the one acting there. Whoever decides writes intents for that account, and only for it (`EngineAccounts.is_held()`).
+
+## Taking an account over
+
+An account something else has been running is not started on cold: its lots are open, its prices rest at the broker under names the journal knows nothing of.
+
+**Watching first.** `AccountObserver` is stepped as an engine is, given the account's broker without a key. It writes nothing and asks only readings. `report()` says, since it started: how many times the books and the broker disagreed, the longest they did, how many times for longer than an engine waits before it stops opening (`stops`), and what taking the account over would find.
+
+**Then taking it.** With nothing running the account:
+
+```python
+takeover = AccountTakeover(account="…", broker=broker, lots=MyLotStore(), sessions=session_factory.create_session)
+takeover.plan()    # what it would do, nothing written
+takeover.apply()   # once
+```
+
+`apply()` writes in the journal the orders resting at the broker for the lots open, each under the name it already has there — an order named by its sender, only reducing, waiting for a trigger, on the lot's market, closing its side, for what it holds, the nearest the price the lot asks —; keeps the account's recent fills as counted already; writes what the broker holds beyond the lots as held by hand; and ends what was asked before as superseded. It sends nothing: an order resting for no lot is told and left.
+
+The engine started next finds its resting orders and rests none again; a price asked that nothing rested at, it rests.
+
+## Paper accounts
+
+A `PaperBroker` (`wexample-remote-market-broker`) given an `OrmPaperLedger` keeps its account in `trading_paper_ledger`: started again, it holds what it held, each resting order under the name the engine gave it — which is what lets the engine find them.
 
 ## What a step does
 

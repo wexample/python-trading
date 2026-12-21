@@ -23,6 +23,7 @@ from wexample_remote_market_broker import (
     ListedMarket,
     MarketKind,
     OrderRequest,
+    OrderType,
     PaperBroker,
     PositionMode,
     PositionSide,
@@ -32,9 +33,11 @@ from wexample_trading.classes.abstract_lot_store import AbstractLotStore
 from wexample_trading.classes.account_engine import AccountEngine
 from wexample_trading.classes.engine_settings import EngineSettings
 from wexample_trading.classes.lot import Lot
+from wexample_trading.entity.engine_account import EngineAccount
 from wexample_trading.entity.fill import Fill
 from wexample_trading.entity.order import Order
 from wexample_trading.entity.order_intent import OrderIntent
+from wexample_trading.entity.paper_ledger import PaperLedger
 from wexample_trading.enums.lot_status import LotStatus
 from wexample_trading.enums.order_intent_action import OrderIntentAction
 from wexample_trading.enums.order_intent_status import OrderIntentStatus
@@ -175,7 +178,10 @@ class Harness:
         self.settings = settings or EngineSettings()
         self.position_mode = position_mode
         self.factory = AbstractSessionFactory(dsn=f"sqlite:///{directory / 'app.db'}")
-        AbstractEntity.metadata.create_all(self.factory.get_engine(), tables=[OrderIntent.__table__, Order.__table__, Fill.__table__, LotRow.__table__])
+        AbstractEntity.metadata.create_all(
+            self.factory.get_engine(),
+            tables=[OrderIntent.__table__, Order.__table__, Fill.__table__, EngineAccount.__table__, PaperLedger.__table__, LotRow.__table__],
+        )
         self.source = FakeBroker(
             name="hyperliquid",
             prices={"BTC": Decimal("100"), "ETH": Decimal("10"), "xyz:GOLD": Decimal("50")},
@@ -246,6 +252,41 @@ class Harness:
             account=ACCOUNT, subject=lot_id, action=action.value, parameters=parameters, source="test",
             status=OrderIntentStatus.PENDING.value, dateCreated=self.clock.now.replace(tzinfo=None),
         )
+
+    def left_by_another(self, symbol: str, side: str, quantity: str, stop: str | None = None, target: str | None = None, rested: bool = True) -> str:
+        """A lot as whatever ran the account before left it: open in the application's table, held at the
+        broker, its prices resting there under names the journal knows nothing of — or, `rested` false,
+        asked and resting nowhere."""
+        buys = side == "long"
+        self.paper.place_order(OrderRequest(symbol=symbol, side=FillSide.BUY if buys else FillSide.SELL, quantity=quantity, kind=MarketKind.PERPETUAL, client_order_id=self._name()))
+        price = self.source.prices[symbol]
+        with self.factory.create_session() as session:
+            row = LotRow(
+                account=ACCOUNT, symbol=symbol, side=side, status="open", notional=Decimal(quantity) * price, quantity=Decimal(quantity), entry_price=price,
+                stop_price=None if stop is None else Decimal(stop), target_price=None if target is None else Decimal(target),
+                resting_stop=Decimal(stop) if stop is not None and rested else None, resting_target=Decimal(target) if target is not None and rested else None,
+                date_opened=self.clock.now.replace(tzinfo=None),
+            )
+            session.add(row)
+            session.commit()
+            lot_id = row.id.hex
+        if rested:
+            for kind, level in ((OrderType.STOP_MARKET, stop), (OrderType.TAKE_PROFIT_MARKET, target)):
+                if level is not None:
+                    self.rested_by_another(symbol, FillSide.SELL if buys else FillSide.BUY, quantity, kind, level)
+        return lot_id
+
+    def rested_by_another(self, symbol: str, side: FillSide, quantity: str, kind: OrderType, level: str) -> str:
+        """An order resting at the broker under a name the journal knows nothing of."""
+        name = self._name()
+        self.paper.place_order(OrderRequest(
+            symbol=symbol, side=side, quantity=quantity, type=kind, trigger_price=level, reduce_only=True, kind=MarketKind.PERPETUAL, client_order_id=name,
+        ))
+        return name
+
+    def _name(self) -> str:
+        self._names = getattr(self, "_names", 0) + 1
+        return f"{self._names:032x}"
 
     def opened(self, symbol: str = "BTC", side: str = "long", notional: str = "50", stop: str | None = None, target: str | None = None) -> str:
         """A lot asked and opened, its prices resting if any are given."""

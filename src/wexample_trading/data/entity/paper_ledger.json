@@ -1,0 +1,207 @@
+{
+    "name": "paper_ledger",
+    "type": "class",
+    "description": "What a simulated account holds, kept from one start of its engine to the\nnext: its cash, its positions, its resting orders, its fills — the state of\na paper broker, as plain data. Written by the account's engine alone; an\napplication reads the account through the journal, not here.\nExported with its table and columns (assets/data/entity/paper_ledger.json):\nwexample-trading writes it through the entity it generates from it.",
+    "properties": [
+        {
+            "name": "id",
+            "type": "Symfony\\Component\\Uid\\Uuid",
+            "orm": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            }
+        },
+        {
+            "name": "account",
+            "type": "string",
+            "orm": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            }
+        },
+        {
+            "name": "state",
+            "type": "array",
+            "description": "mixed>",
+            "default": [],
+            "orm": {
+                "kind": "field",
+                "column": "state",
+                "type": "json",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        {
+            "name": "dateUpdated",
+            "type": "DateTimeImmutable",
+            "orm": {
+                "kind": "field",
+                "column": "date_updated",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        }
+    ],
+    "methods": [
+        {
+            "type": "method",
+            "name": "__construct"
+        },
+        {
+            "type": "method",
+            "name": "buildEntityPath",
+            "parameters": [
+                {
+                    "type": "string",
+                    "name": "className"
+                }
+            ],
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityKeyName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getEntityShortName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getId",
+            "return": {
+                "type": "Symfony\\Component\\Uid\\Uuid"
+            }
+        },
+        {
+            "type": "method",
+            "name": "setId",
+            "parameters": [
+                {
+                    "type": "Symfony\\Component\\Uid\\Uuid",
+                    "name": "id"
+                }
+            ],
+            "return": {
+                "type": "void"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getTableizedName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getCamelName",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getAccount",
+            "return": {
+                "type": "string"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getState",
+            "description": "",
+            "return": {
+                "type": "array",
+                "description": "mixed>"
+            }
+        },
+        {
+            "type": "method",
+            "name": "getDateUpdated",
+            "return": {
+                "type": "DateTimeImmutable"
+            }
+        }
+    ],
+    "orm": {
+        "class": "Wexample\\SymfonyTrading\\Entity\\PaperLedger",
+        "table": "trading_paper_ledger",
+        "identifier": [
+            "id"
+        ],
+        "indexes": [],
+        "unique_constraints": {
+            "trading_paper_ledger_uniq_account": {
+                "columns": [
+                    "account"
+                ]
+            }
+        },
+        "fields": {
+            "id": {
+                "kind": "field",
+                "column": "id",
+                "type": "uuid",
+                "nullable": false,
+                "unique": true,
+                "id": true,
+                "generated": false
+            },
+            "account": {
+                "kind": "field",
+                "column": "account",
+                "type": "string",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "length": 64
+            },
+            "state": {
+                "kind": "field",
+                "column": "state",
+                "type": "json",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            },
+            "dateUpdated": {
+                "kind": "field",
+                "column": "date_updated",
+                "type": "datetime_immutable",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false
+            }
+        },
+        "associations": []
+    }
+}
