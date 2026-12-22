@@ -15,34 +15,6 @@ def takeover(account: Harness) -> AccountTakeover:
     return AccountTakeover(account=ACCOUNT, broker=account.broker, lots=SqlLotStore(), sessions=account.factory.create_session, clock=account.clock)
 
 
-def test_what_taking_an_account_over_would_do_is_read_and_nothing_written(account: Harness) -> None:
-    rested = account.left_by_another("BTC", "long", "0.5", stop="95", target="120")
-    bare = account.left_by_another("ETH", "short", "4", stop="11", rested=False)
-    # An order resting for no lot — a copy an earlier start left —, and a trade the owner made by hand.
-    account.rested_by_another("BTC", FillSide.SELL, "0.2", OrderType.STOP_MARKET, "90")
-    account.by_hand("xyz:GOLD", FillSide.BUY, "1")
-
-    plan = takeover(account).plan()
-
-    assert sorted((lot.id, purpose.value, near(order.trigger_price)) for lot, purpose, order in plan["matched"]) == sorted([(rested, "stop", Decimal("95")), (rested, "target", Decimal("120"))])
-    assert [(order.symbol, near(order.quantity), near(order.trigger_price)) for order in plan["strays"]] == [("BTC", Decimal("0.2"), Decimal("90"))]
-    assert [(lot.id, purpose.value) for lot, purpose in plan["bare"]] == [(bare, "stop")]
-    assert {book: (near(held), near(said)) for book, (held, said) in plan["beyond"].items()} == {"xyz:GOLD": (Decimal("1"), Decimal("0"))}
-    assert account.orders() == [] and account.fills() == []
-    assert account.lots(manual=True) == []
-    assert not any(method in account.broker.calls for method in ("place_order", "cancel_order", "modify_order", "set_leverage"))
-
-
-def test_two_lots_of_one_market_each_get_the_order_nearest_the_price_they_ask(account: Harness) -> None:
-    low = account.left_by_another("BTC", "long", "0.5", stop="90")
-    high = account.left_by_another("BTC", "long", "0.5", stop="96")
-
-    plan = takeover(account).plan()
-
-    assert {lot.id: near(order.trigger_price) for lot, _, order in plan["matched"]} == {low: Decimal("90"), high: Decimal("96")}
-    assert plan["strays"] == [] and plan["bare"] == []
-
-
 def test_an_engine_started_on_an_account_taken_over_sends_nothing_that_was_sent(account: Harness) -> None:
     rested = account.left_by_another("BTC", "long", "0.5", stop="95", target="120")
     other = account.left_by_another("xyz:GOLD", "short", "2", stop="52", target="40")
@@ -88,6 +60,34 @@ def test_an_order_taken_over_is_moved_and_found_filled_under_the_name_it_had(acc
     assert account.orders(lot_id, purpose="target")[0].status == "filled"
     assert account.resting() == [] and account.held() == {}
     assert account.codes("anomaly") == []
+
+
+def test_two_lots_of_one_market_each_get_the_order_nearest_the_price_they_ask(account: Harness) -> None:
+    low = account.left_by_another("BTC", "long", "0.5", stop="90")
+    high = account.left_by_another("BTC", "long", "0.5", stop="96")
+
+    plan = takeover(account).plan()
+
+    assert {lot.id: near(order.trigger_price) for lot, _, order in plan["matched"]} == {low: Decimal("90"), high: Decimal("96")}
+    assert plan["strays"] == [] and plan["bare"] == []
+
+
+def test_what_taking_an_account_over_would_do_is_read_and_nothing_written(account: Harness) -> None:
+    rested = account.left_by_another("BTC", "long", "0.5", stop="95", target="120")
+    bare = account.left_by_another("ETH", "short", "4", stop="11", rested=False)
+    # An order resting for no lot — a copy an earlier start left —, and a trade the owner made by hand.
+    account.rested_by_another("BTC", FillSide.SELL, "0.2", OrderType.STOP_MARKET, "90")
+    account.by_hand("xyz:GOLD", FillSide.BUY, "1")
+
+    plan = takeover(account).plan()
+
+    assert sorted((lot.id, purpose.value, near(order.trigger_price)) for lot, purpose, order in plan["matched"]) == sorted([(rested, "stop", Decimal("95")), (rested, "target", Decimal("120"))])
+    assert [(order.symbol, near(order.quantity), near(order.trigger_price)) for order in plan["strays"]] == [("BTC", Decimal("0.2"), Decimal("90"))]
+    assert [(lot.id, purpose.value) for lot, purpose in plan["bare"]] == [(bare, "stop")]
+    assert {book: (near(held), near(said)) for book, (held, said) in plan["beyond"].items()} == {"xyz:GOLD": (Decimal("1"), Decimal("0"))}
+    assert account.orders() == [] and account.fills() == []
+    assert account.lots(manual=True) == []
+    assert not any(method in account.broker.calls for method in ("place_order", "cancel_order", "modify_order", "set_leverage"))
 
 
 def test_what_was_asked_and_rested_nowhere_is_rested_by_the_engine_and_a_stray_order_left(account: Harness) -> None:

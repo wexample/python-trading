@@ -6,12 +6,28 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from harness import ACCOUNT, Harness
-from wexample_remote_market_broker import FillSide, MarketKind, OrderRequest, OrderType, PaperBroker
+from wexample_remote_market_broker import (
+    FillSide,
+    MarketKind,
+    OrderRequest,
+    OrderType,
+    PaperBroker,
+)
 
 from wexample_trading import EngineAccount, EngineHold
 from wexample_trading.classes.account_lock import AccountLock
 from wexample_trading.classes.engine_accounts import EngineAccounts
 from wexample_trading.classes.orm_paper_ledger import OrmPaperLedger
+
+
+def test_a_database_without_locks_grants_every_asking_and_an_account_s_lock_has_its_own_number(account: Harness) -> None:
+    engine = account.factory.get_engine()
+
+    assert AccountLock(account=ACCOUNT, engine=engine).acquire()
+    assert AccountLock(account=ACCOUNT, engine=engine).acquire()
+    assert AccountLock(account=ACCOUNT, engine=engine).key() == AccountLock(account=ACCOUNT, engine=engine).key()
+    assert AccountLock(account=ACCOUNT, engine=engine).key() != AccountLock(account="another", engine=engine).key()
+    assert -(2**63) <= AccountLock(account=ACCOUNT, engine=engine).key() < 2**63
 
 
 def test_a_simulated_account_is_kept_in_the_database_from_one_start_to_the_next(account: Harness) -> None:
@@ -47,13 +63,3 @@ def test_an_account_is_held_as_its_row_says_and_not_at_all_without_one(account: 
         assert accounts.is_held(session, ACCOUNT)
         assert not accounts.is_held(session, "watched") and not accounts.is_held(session, "left") and not accounts.is_held(session, "unknown")
         assert accounts.engaged(session) == {ACCOUNT: EngineHold.HOLDING, "watched": EngineHold.OBSERVING}
-
-
-def test_a_database_without_locks_grants_every_asking_and_an_account_s_lock_has_its_own_number(account: Harness) -> None:
-    engine = account.factory.get_engine()
-
-    assert AccountLock(account=ACCOUNT, engine=engine).acquire()
-    assert AccountLock(account=ACCOUNT, engine=engine).acquire()
-    assert AccountLock(account=ACCOUNT, engine=engine).key() == AccountLock(account=ACCOUNT, engine=engine).key()
-    assert AccountLock(account=ACCOUNT, engine=engine).key() != AccountLock(account="another", engine=engine).key()
-    assert -(2**63) <= AccountLock(account=ACCOUNT, engine=engine).key() < 2**63

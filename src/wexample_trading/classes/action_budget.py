@@ -7,7 +7,9 @@ from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.classes.private_field import private_field
 from wexample_helpers.decorator.base_class import base_class
-from wexample_remote_market_broker.classes.abstract_allowance_reader import AbstractAllowanceReader
+from wexample_remote_market_broker.classes.abstract_allowance_reader import (
+    AbstractAllowanceReader,
+)
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
 
 from wexample_trading.classes.engine_settings import EngineSettings
@@ -41,6 +43,34 @@ class ActionBudget(BaseClass):
     _paced_until: float = private_field(default=0.0, description="Until when the account is paced.")
     _remaining: int | None = private_field(default=None, description="How many actions were left when last read, less those sent since.")
 
+    def calm(self, now: float) -> None:
+        """A refusal said the account sent too much: paced from now."""
+        self._paced_until = now + self.settings.paced_for
+        self._next_action_at = now + self.settings.pace
+
+    def can_act(self, now: float) -> bool:
+        """Whether an action may be sent now — asked before what an action costs to
+        prepare, nothing taken."""
+        return now >= self._next_action_at
+
+    def least_move(self, now: float) -> Decimal:
+        """How far a resting price has to be from where it is asked to be moved, a share of it."""
+        return self.settings.rest_move_tight if self.tight(now) else self.settings.rest_move
+
+    def may_act(self, now: float) -> bool:
+        """Whether an action may be sent now, taken when it may: paced, none again
+        before `pace`."""
+        if not self.can_act(now):
+            return False
+        if self.paced(now):
+            self._next_action_at = now + self.settings.pace
+        if self._remaining is not None:
+            self._remaining -= 1
+        return True
+
+    def paced(self, now: float) -> bool:
+        return now < self._paced_until
+
     def read(self, now: float, broker: Any) -> None:
         """The account's allowance read at its broker, when it is time to and the
         broker counts one. Not read this time — the network, the broker —, what
@@ -59,33 +89,5 @@ class ActionBudget(BaseClass):
             # What it traded since earned it back.
             self._paced_until = 0.0
 
-    def paced(self, now: float) -> bool:
-        return now < self._paced_until
-
     def tight(self, now: float) -> bool:
         return self.paced(now) or (self._remaining is not None and self._remaining <= self.settings.allowance_reserve)
-
-    def can_act(self, now: float) -> bool:
-        """Whether an action may be sent now — asked before what an action costs to
-        prepare, nothing taken."""
-        return now >= self._next_action_at
-
-    def may_act(self, now: float) -> bool:
-        """Whether an action may be sent now, taken when it may: paced, none again
-        before `pace`."""
-        if not self.can_act(now):
-            return False
-        if self.paced(now):
-            self._next_action_at = now + self.settings.pace
-        if self._remaining is not None:
-            self._remaining -= 1
-        return True
-
-    def calm(self, now: float) -> None:
-        """A refusal said the account sent too much: paced from now."""
-        self._paced_until = now + self.settings.paced_for
-        self._next_action_at = now + self.settings.pace
-
-    def least_move(self, now: float) -> Decimal:
-        """How far a resting price has to be from where it is asked to be moved, a share of it."""
-        return self.settings.rest_move_tight if self.tight(now) else self.settings.rest_move

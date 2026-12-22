@@ -46,95 +46,42 @@ ACCOUNT = "account-1"
 WORKING = ("requested", "open", "closing")
 
 
-class LotRow(AbstractEntity):
-    """An application's lot, as a test keeps it."""
-
-    __tablename__ = "test_lot"
-
-    account: Mapped[str] = mapped_column(String(64))
-    symbol: Mapped[str] = mapped_column(String(64))
-    side: Mapped[str] = mapped_column(String(8))
-    status: Mapped[str] = mapped_column(String(16))
-    notional: Mapped[Decimal] = mapped_column(Numeric(36, 18), default=Decimal(0))
-    leverage: Mapped[int] = mapped_column(Integer, default=1)
-    manual: Mapped[bool] = mapped_column(Boolean, default=False)
-    quantity: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    exit_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    target_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    resting_stop: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    resting_target: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    resting_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    fees: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
-    date_opened: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    date_closed: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-
-
 def near(value: Any) -> Decimal | None:
     """A quantity or a price as a test compares it: what SQLite's floats leave of it, rounded off."""
     return None if value is None else Decimal(str(value)).quantize(Decimal("1e-9")).normalize()
 
 
+def _uuid(lot_id: str) -> Any:
+    from uuid import UUID
+
+    return UUID(lot_id)
+
+
+class LotRow(AbstractEntity):
+    """An application's lot, as a test keeps it."""
+    account: Mapped[str] = mapped_column(String(64))
+    date_closed: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    date_opened: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    fees: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    leverage: Mapped[int] = mapped_column(Integer, default=1)
+    manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    notional: Mapped[Decimal] = mapped_column(Numeric(36, 18), default=Decimal(0))
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    resting_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resting_stop: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    resting_target: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    side: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(16))
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    symbol: Mapped[str] = mapped_column(String(64))
+    target_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    __tablename__ = "test_lot"
+
+
 class SqlLotStore(AbstractLotStore):
-    def find(self, session: Any, account: str, lot_id: str) -> Lot | None:
-        row = session.scalar(select(LotRow).where(LotRow.account == account, LotRow.id == _uuid(lot_id)))
-        return None if row is None else self._lot(row)
-
-    def find_working(self, session: Any, account: str) -> list[Lot]:
-        rows = session.scalars(select(LotRow).where(LotRow.account == account, LotRow.status.in_(WORKING)).order_by(LotRow.id))
-        return [self._lot(row) for row in rows]
-
-    def entered(self, session: Any, lot_id: str, quantity: Decimal, price: Decimal, at: datetime) -> None:
-        row = self._row(session, lot_id)
-        row.status, row.quantity, row.entry_price, row.date_opened, row.error = "open", quantity, price, at, None
-
-    def failed(self, session: Any, lot_id: str, reason: str) -> None:
-        row = self._row(session, lot_id)
-        row.status, row.error = "failed", reason
-
-    def closing(self, session: Any, lot_id: str) -> None:
-        self._row(session, lot_id).status = "closing"
-
-    def exited(self, session: Any, lot_id: str, quantity_left: Decimal, price: Decimal, at: datetime) -> None:
-        row = self._row(session, lot_id)
-        row.quantity, row.exit_price = quantity_left, price
-        if quantity_left == 0:
-            row.status, row.date_closed, row.error = "closed", at, None
-
-    def close_refused(self, session: Any, lot_id: str, reason: str) -> None:
-        row = self._row(session, lot_id)
-        row.status, row.error = "open", reason
-
-    def levels(self, session: Any, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
-        row = self._row(session, lot_id)
-        row.stop_price, row.target_price = stop, target
-
-    def resting(self, session: Any, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
-        row = self._row(session, lot_id)
-        row.resting_stop, row.resting_target = stop, target
-
-    def rest_refused(self, session: Any, lot_id: str, reason: str) -> None:
-        self._row(session, lot_id).resting_error = reason
-
-    def fees(self, session: Any, lot_id: str, total: Decimal) -> None:
-        self._row(session, lot_id).fees = total
-
-    def manual_moved(self, session: Any, account: str, symbol: str, side: PositionSide | None, moved: Decimal, price: Decimal, at: datetime) -> None:
-        """What is held by hand on a market, kept as one lot: its quantity moved, turned over, or closed."""
-        rows = list(session.scalars(select(LotRow).where(LotRow.account == account, LotRow.symbol == symbol, LotRow.manual.is_(True), LotRow.status == "open")))
-        net = sum(((row.quantity if row.side == "long" else -row.quantity) for row in rows), Decimal(0)) + moved
-        for row in rows:
-            row.status, row.date_closed = "closed", at
-        session.flush()
-        if abs(net) > Decimal("1e-9"):
-            session.add(LotRow(account=account, symbol=symbol, side="long" if net > 0 else "short", status="open", manual=True, quantity=abs(net), entry_price=price, date_opened=at))
-
-    @staticmethod
-    def _row(session: Any, lot_id: str) -> LotRow:
-        return session.get(LotRow, _uuid(lot_id))
-
     @staticmethod
     def _lot(row: LotRow) -> Lot:
         return Lot(
@@ -151,11 +98,61 @@ class SqlLotStore(AbstractLotStore):
             resting_error=row.resting_error,
         )
 
+    @staticmethod
+    def _row(session: Any, lot_id: str) -> LotRow:
+        return session.get(LotRow, _uuid(lot_id))
 
-def _uuid(lot_id: str) -> Any:
-    from uuid import UUID
+    def close_refused(self, session: Any, lot_id: str, reason: str) -> None:
+        row = self._row(session, lot_id)
+        row.status, row.error = "open", reason
 
-    return UUID(lot_id)
+    def closing(self, session: Any, lot_id: str) -> None:
+        self._row(session, lot_id).status = "closing"
+
+    def entered(self, session: Any, lot_id: str, quantity: Decimal, price: Decimal, at: datetime) -> None:
+        row = self._row(session, lot_id)
+        row.status, row.quantity, row.entry_price, row.date_opened, row.error = "open", quantity, price, at, None
+
+    def exited(self, session: Any, lot_id: str, quantity_left: Decimal, price: Decimal, at: datetime) -> None:
+        row = self._row(session, lot_id)
+        row.quantity, row.exit_price = quantity_left, price
+        if quantity_left == 0:
+            row.status, row.date_closed, row.error = "closed", at, None
+
+    def failed(self, session: Any, lot_id: str, reason: str) -> None:
+        row = self._row(session, lot_id)
+        row.status, row.error = "failed", reason
+
+    def fees(self, session: Any, lot_id: str, total: Decimal) -> None:
+        self._row(session, lot_id).fees = total
+    def find(self, session: Any, account: str, lot_id: str) -> Lot | None:
+        row = session.scalar(select(LotRow).where(LotRow.account == account, LotRow.id == _uuid(lot_id)))
+        return None if row is None else self._lot(row)
+
+    def find_working(self, session: Any, account: str) -> list[Lot]:
+        rows = session.scalars(select(LotRow).where(LotRow.account == account, LotRow.status.in_(WORKING)).order_by(LotRow.id))
+        return [self._lot(row) for row in rows]
+
+    def levels(self, session: Any, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
+        row = self._row(session, lot_id)
+        row.stop_price, row.target_price = stop, target
+
+    def manual_moved(self, session: Any, account: str, symbol: str, side: PositionSide | None, moved: Decimal, price: Decimal, at: datetime) -> None:
+        """What is held by hand on a market, kept as one lot: its quantity moved, turned over, or closed."""
+        rows = list(session.scalars(select(LotRow).where(LotRow.account == account, LotRow.symbol == symbol, LotRow.manual.is_(True), LotRow.status == "open")))
+        net = sum(((row.quantity if row.side == "long" else -row.quantity) for row in rows), Decimal(0)) + moved
+        for row in rows:
+            row.status, row.date_closed = "closed", at
+        session.flush()
+        if abs(net) > Decimal("1e-9"):
+            session.add(LotRow(account=account, symbol=symbol, side="long" if net > 0 else "short", status="open", manual=True, quantity=abs(net), entry_price=price, date_opened=at))
+
+    def rest_refused(self, session: Any, lot_id: str, reason: str) -> None:
+        self._row(session, lot_id).resting_error = reason
+
+    def resting(self, session: Any, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
+        row = self._row(session, lot_id)
+        row.resting_stop, row.resting_target = stop, target
 
 
 class Clock:
@@ -199,33 +196,10 @@ class Harness:
         self.reporter = RemoteReporter(listeners=[lambda told: self.signals.append(told) if isinstance(told, RemoteSignal) else None])
         self.engine = self._engine()
 
-    def _engine(self) -> AccountEngine:
-        return AccountEngine(
-            account=ACCOUNT,
-            broker=self.broker,
-            lots=SqlLotStore(),
-            sessions=self.factory.create_session,
-            clock=self.clock,
-            reporter=self.reporter,
-            position_mode=self.position_mode,
-            settings=self.settings,
-        )
-
-    def restart(self) -> None:
-        """The process started again: nothing kept but the database and what is at the broker."""
-        self.engine = self._engine()
-
-    def step(self, seconds: float = 0) -> None:
-        self.clock.pass_seconds(seconds)
-        self.engine.step()
-
-    def run(self, seconds: float, every: float = 1.0) -> None:
-        """The engine's process for a while: a step every `every` seconds."""
-        for _ in range(int(seconds / every)):
-            self.step(every)
+    def ask_close(self, lot_id: str) -> None:
+        self._ask(lot_id, OrderIntentAction.CLOSE, {})
 
     # What a decider writes
-
     def ask_open(self, symbol: str = "BTC", side: str = "long", notional: str = "50", leverage: int = 1) -> str:
         with self.factory.create_session() as session:
             row = LotRow(account=ACCOUNT, symbol=symbol, side=side, status="requested", notional=Decimal(notional), leverage=leverage)
@@ -236,22 +210,37 @@ class Harness:
             session.commit()
         return lot_id
 
-    def ask_close(self, lot_id: str) -> None:
-        self._ask(lot_id, OrderIntentAction.CLOSE, {})
-
     def ask_rest(self, lot_id: str, stop: str | None = None, target: str | None = None) -> None:
         self._ask(lot_id, OrderIntentAction.REST, {"stop": stop, "target": target})
 
-    def _ask(self, lot_id: str, action: OrderIntentAction, parameters: dict[str, Any]) -> None:
-        with self.factory.create_session() as session:
-            session.add(self._intent(lot_id, action, parameters))
-            session.commit()
+    def by_hand(self, symbol: str, side: FillSide, quantity: str, **options: Any) -> None:
+        """The account's owner trading at the broker, outside the engine: an order under no name of ours."""
+        self.paper.place_order(OrderRequest(symbol=symbol, side=side, quantity=quantity, kind=MarketKind.PERPETUAL, **options))
 
-    def _intent(self, lot_id: str, action: OrderIntentAction, parameters: dict[str, Any]) -> OrderIntent:
-        return OrderIntent(
-            account=ACCOUNT, subject=lot_id, action=action.value, parameters=parameters, source="test",
-            status=OrderIntentStatus.PENDING.value, dateCreated=self.clock.now.replace(tzinfo=None),
-        )
+    def codes(self, kind: str | None = None) -> list[str]:
+        return [signal.code for signal in self.signals if kind is None or signal.kind.value == kind]
+
+    def fills(self) -> list[Fill]:
+        with self.factory.create_session() as session:
+            return list(session.scalars(select(Fill).order_by(Fill.dateExecuted, Fill.id)))
+
+    def held(self) -> dict[str, Decimal]:
+        """What the account holds at its broker, by market — or by side of it —, above zero long."""
+        held: dict[str, Decimal] = {}
+        for position in self.paper.read_positions():
+            key = position.symbol if self.position_mode is PositionMode.NET else f"{position.symbol}|{position.side.value}"
+            held[key] = near(position.signed_quantity())
+        return held
+
+    def intents(self, lot_id: str) -> list[OrderIntent]:
+        with self.factory.create_session() as session:
+            return list(session.scalars(select(OrderIntent).where(OrderIntent.subject == lot_id).order_by(OrderIntent.id)))
+
+    def left(self, remaining: int) -> None:
+        """The account as if it had only that many actions left of its allowance."""
+        state = self.paper.ledger.load(self.paper.account)
+        state.actions = self.paper.allowance + int(state.volume) - remaining
+        self.paper.ledger.save(self.paper.account, state)
 
     def left_by_another(self, symbol: str, side: str, quantity: str, stop: str | None = None, target: str | None = None, rested: bool = True) -> str:
         """A lot as whatever ran the account before left it: open in the application's table, held at the
@@ -276,17 +265,14 @@ class Harness:
                     self.rested_by_another(symbol, FillSide.SELL if buys else FillSide.BUY, quantity, kind, level)
         return lot_id
 
-    def rested_by_another(self, symbol: str, side: FillSide, quantity: str, kind: OrderType, level: str) -> str:
-        """An order resting at the broker under a name the journal knows nothing of."""
-        name = self._name()
-        self.paper.place_order(OrderRequest(
-            symbol=symbol, side=side, quantity=quantity, type=kind, trigger_price=level, reduce_only=True, kind=MarketKind.PERPETUAL, client_order_id=name,
-        ))
-        return name
+    # What a test reads
+    def lot(self, lot_id: str) -> LotRow:
+        with self.factory.create_session() as session:
+            return session.get(LotRow, _uuid(lot_id))
 
-    def _name(self) -> str:
-        self._names = getattr(self, "_names", 0) + 1
-        return f"{self._names:032x}"
+    def lots(self, **where: Any) -> list[LotRow]:
+        with self.factory.create_session() as session:
+            return list(session.scalars(select(LotRow).filter_by(**where).order_by(LotRow.id)))
 
     def opened(self, symbol: str = "BTC", side: str = "long", notional: str = "50", stop: str | None = None, target: str | None = None) -> str:
         """A lot asked and opened, its prices resting if any are given."""
@@ -297,54 +283,63 @@ class Harness:
             self.step(1)
         return lot_id
 
-    # What a test reads
-
-    def lot(self, lot_id: str) -> LotRow:
-        with self.factory.create_session() as session:
-            return session.get(LotRow, _uuid(lot_id))
-
-    def lots(self, **where: Any) -> list[LotRow]:
-        with self.factory.create_session() as session:
-            return list(session.scalars(select(LotRow).filter_by(**where).order_by(LotRow.id)))
-
     def orders(self, lot_id: str | None = None, **where: Any) -> list[Order]:
         with self.factory.create_session() as session:
             query = select(Order).filter_by(**where).order_by(Order.id)
             return list(session.scalars(query if lot_id is None else query.where(Order.subject == lot_id)))
 
-    def intents(self, lot_id: str) -> list[OrderIntent]:
-        with self.factory.create_session() as session:
-            return list(session.scalars(select(OrderIntent).where(OrderIntent.subject == lot_id).order_by(OrderIntent.id)))
+    def restart(self) -> None:
+        """The process started again: nothing kept but the database and what is at the broker."""
+        self.engine = self._engine()
 
-    def fills(self) -> list[Fill]:
-        with self.factory.create_session() as session:
-            return list(session.scalars(select(Fill).order_by(Fill.dateExecuted, Fill.id)))
-
-    def held(self) -> dict[str, Decimal]:
-        """What the account holds at its broker, by market — or by side of it —, above zero long."""
-        held: dict[str, Decimal] = {}
-        for position in self.paper.read_positions():
-            key = position.symbol if self.position_mode is PositionMode.NET else f"{position.symbol}|{position.side.value}"
-            held[key] = near(position.signed_quantity())
-        return held
+    def rested_by_another(self, symbol: str, side: FillSide, quantity: str, kind: OrderType, level: str) -> str:
+        """An order resting at the broker under a name the journal knows nothing of."""
+        name = self._name()
+        self.paper.place_order(OrderRequest(
+            symbol=symbol, side=side, quantity=quantity, type=kind, trigger_price=level, reduce_only=True, kind=MarketKind.PERPETUAL, client_order_id=name,
+        ))
+        return name
 
     def resting(self) -> list[tuple[str, Decimal, Decimal]]:
         """What rests at the broker: each order's type, quantity and trigger."""
         return sorted((order.type.value, near(order.quantity), near(order.trigger_price)) for order in self.paper.read_open_orders())
 
+    def run(self, seconds: float, every: float = 1.0) -> None:
+        """The engine's process for a while: a step every `every` seconds."""
+        for _ in range(int(seconds / every)):
+            self.step(every)
+
     def sent(self, method: str) -> int:
         """How many times the engine called that method of its broker."""
         return self.broker.calls.count(method)
 
-    def codes(self, kind: str | None = None) -> list[str]:
-        return [signal.code for signal in self.signals if kind is None or signal.kind.value == kind]
+    def step(self, seconds: float = 0) -> None:
+        self.clock.pass_seconds(seconds)
+        self.engine.step()
 
-    def left(self, remaining: int) -> None:
-        """The account as if it had only that many actions left of its allowance."""
-        state = self.paper.ledger.load(self.paper.account)
-        state.actions = self.paper.allowance + int(state.volume) - remaining
-        self.paper.ledger.save(self.paper.account, state)
+    def _ask(self, lot_id: str, action: OrderIntentAction, parameters: dict[str, Any]) -> None:
+        with self.factory.create_session() as session:
+            session.add(self._intent(lot_id, action, parameters))
+            session.commit()
 
-    def by_hand(self, symbol: str, side: FillSide, quantity: str, **options: Any) -> None:
-        """The account's owner trading at the broker, outside the engine: an order under no name of ours."""
-        self.paper.place_order(OrderRequest(symbol=symbol, side=side, quantity=quantity, kind=MarketKind.PERPETUAL, **options))
+    def _engine(self) -> AccountEngine:
+        return AccountEngine(
+            account=ACCOUNT,
+            broker=self.broker,
+            lots=SqlLotStore(),
+            sessions=self.factory.create_session,
+            clock=self.clock,
+            reporter=self.reporter,
+            position_mode=self.position_mode,
+            settings=self.settings,
+        )
+
+    def _intent(self, lot_id: str, action: OrderIntentAction, parameters: dict[str, Any]) -> OrderIntent:
+        return OrderIntent(
+            account=ACCOUNT, subject=lot_id, action=action.value, parameters=parameters, source="test",
+            status=OrderIntentStatus.PENDING.value, dateCreated=self.clock.now.replace(tzinfo=None),
+        )
+
+    def _name(self) -> str:
+        self._names = getattr(self, "_names", 0) + 1
+        return f"{self._names:032x}"

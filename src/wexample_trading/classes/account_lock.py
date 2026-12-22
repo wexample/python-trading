@@ -39,12 +39,12 @@ class AccountLock(BaseClass):
         connection.close()
         return False
 
+    def key(self) -> int:
+        """The lock's number: the account's name, as a signed 64-bit integer."""
+        return int.from_bytes(hashlib.sha256(f"wexample_trading:{self.account}".encode()).digest()[:8], "big", signed=True)
+
     def release(self) -> None:
         if self._connection is not None:
             self._connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": self.key()})
             self._connection.close()
             self._connection = None
-
-    def key(self) -> int:
-        """The lock's number: the account's name, as a signed 64-bit integer."""
-        return int.from_bytes(hashlib.sha256(f"wexample_trading:{self.account}".encode()).digest()[:8], "big", signed=True)

@@ -8,7 +8,9 @@ from sqlalchemy import select
 from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.decorator.base_class import base_class
-from wexample_remote_market_broker.classes.abstract_paper_ledger import AbstractPaperLedger
+from wexample_remote_market_broker.classes.abstract_paper_ledger import (
+    AbstractPaperLedger,
+)
 from wexample_remote_market_broker.classes.paper_account_state import PaperAccountState
 
 from wexample_trading.entity.paper_ledger import PaperLedger

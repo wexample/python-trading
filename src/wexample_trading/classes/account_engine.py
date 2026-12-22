@@ -12,10 +12,18 @@ from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.classes.private_field import private_field
 from wexample_helpers.decorator.base_class import base_class
-from wexample_remote_market_broker.classes.abstract_capability_reader import AbstractCapabilityReader
-from wexample_remote_market_broker.classes.abstract_fill_reader import AbstractFillReader
-from wexample_remote_market_broker.classes.abstract_leverage_gateway import AbstractLeverageGateway
-from wexample_remote_market_broker.classes.abstract_market_list_reader import AbstractMarketListReader
+from wexample_remote_market_broker.classes.abstract_capability_reader import (
+    AbstractCapabilityReader,
+)
+from wexample_remote_market_broker.classes.abstract_fill_reader import (
+    AbstractFillReader,
+)
+from wexample_remote_market_broker.classes.abstract_leverage_gateway import (
+    AbstractLeverageGateway,
+)
+from wexample_remote_market_broker.classes.abstract_market_list_reader import (
+    AbstractMarketListReader,
+)
 from wexample_remote_market_broker.classes.order_request import OrderRequest
 from wexample_remote_market_broker.enums.fill_side import FillSide
 from wexample_remote_market_broker.enums.market_kind import MarketKind
@@ -25,7 +33,9 @@ from wexample_remote_market_broker.enums.position_mode import PositionMode
 from wexample_remote_market_broker.enums.position_side import PositionSide
 from wexample_remote_market_broker.enums.refusal_kind import RefusalKind
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
-from wexample_remote_market_broker.exception.broker_refusal_exception import BrokerRefusalException
+from wexample_remote_market_broker.exception.broker_refusal_exception import (
+    BrokerRefusalException,
+)
 
 from wexample_trading.classes.abstract_lot_store import AbstractLotStore
 from wexample_trading.classes.action_budget import ActionBudget
@@ -58,7 +68,16 @@ from wexample_trading.enums.order_intent_status import OrderIntentStatus
 from wexample_trading.enums.order_journal_status import OrderJournalStatus
 from wexample_trading.enums.order_purpose import OrderPurpose
 from wexample_trading.exception.broker_silent_exception import BrokerSilentException
-from wexample_trading.helper.lots import average_price, book_of, books_of, differing_books, held_of, opening_quantity, reduces, to_step
+from wexample_trading.helper.lots import (
+    average_price,
+    book_of,
+    books_of,
+    differing_books,
+    held_of,
+    opening_quantity,
+    reduces,
+    to_step,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -143,6 +162,24 @@ class AccountEngine(BaseClass):
         self._journal = OrderJournal(account=self.account)
         self._started_at = self.clock()
 
+    @staticmethod
+    def _end_intent(intent: OrderIntent, status: OrderIntentStatus, reason: str | None, at: datetime) -> None:
+        intent.status = status.value
+        intent.reason = reason
+        intent.dateClosed = at
+
+    @staticmethod
+    def _end_order(session: Session, order: Order, status: OrderJournalStatus, reason: str | None, at: datetime) -> None:
+        order.status = status.value
+        # Taken off by the engine itself, the reason says so, whatever the broker calls it.
+        if not (status is OrderJournalStatus.CANCELLED and order.reason in (REASON_TAKEN_OFF, REASON_REPLACED)):
+            order.reason = reason
+        order.dateClosed = at
+
+    @staticmethod
+    def _price_of(value: Any) -> Decimal | None:
+        return None if value is None or value == "" else Decimal(str(value))
+
     def hint(self, client_order_id: str | None = None) -> None:
         """Something happened at the broker — its stream said so —: that order, or
         every resting one, is read back at the next step. A hint carries nothing
@@ -182,310 +219,7 @@ class AccountEngine(BaseClass):
             pass
         self._review_intents(now)
 
-    # What is asked
-
-    def _review_intents(self, now: datetime) -> None:
-        """Each intent waiting looked at against its lot: one whose lot already says
-        how it ended is ended; a closing asked of an open lot is taken up; the
-        prices asked to rest are written on the lot, the latest asked alone."""
-        at = naive(now)
-        with self.sessions() as session:
-            pending = self._journal.pending_intents(session)
-            latest_rest = {intent.subject: intent.id for intent in pending if intent.action == OrderIntentAction.REST.value}
-            closing: set[str] = set()
-            for intent in pending:
-                lot = self.lots.find(session, self.account, intent.subject)
-                if lot is None:
-                    self._end_intent(intent, OrderIntentStatus.REFUSED, "No such lot on this account.", at)
-                elif intent.action == OrderIntentAction.OPEN.value:
-                    if lot.status is LotStatus.FAILED:
-                        self._end_intent(intent, OrderIntentStatus.REFUSED, None, at)
-                    elif lot.status is not LotStatus.REQUESTED:
-                        self._end_intent(intent, OrderIntentStatus.DONE, None, at)
-                elif intent.action == OrderIntentAction.CLOSE.value:
-                    if lot.status in (LotStatus.CLOSED, LotStatus.FAILED):
-                        self._end_intent(intent, OrderIntentStatus.DONE if lot.status is LotStatus.CLOSED else OrderIntentStatus.REFUSED, None, at)
-                    elif intent.subject in closing:
-                        self._end_intent(intent, OrderIntentStatus.SUPERSEDED, "Asked closed already.", at)
-                    else:
-                        closing.add(intent.subject)
-                        if lot.status is LotStatus.OPEN:
-                            self.lots.closing(session, lot.id)
-                elif intent.id != latest_rest[intent.subject]:
-                    self._end_intent(intent, OrderIntentStatus.SUPERSEDED, "Other prices asked since.", at)
-                elif lot.status in (LotStatus.REQUESTED, LotStatus.OPEN) and not lot.manual:
-                    parameters = intent.parameters or {}
-                    self.lots.levels(session, lot.id, self._price_of(parameters.get(PARAMETER_STOP)), self._price_of(parameters.get(PARAMETER_TARGET)))
-                    self._end_intent(intent, OrderIntentStatus.DONE, None, at)
-                else:
-                    self._end_intent(intent, OrderIntentStatus.REFUSED, "Its lot rests nothing: closing, closed, or held by hand.", at)
-            session.commit()
-
-    @staticmethod
-    def _price_of(value: Any) -> Decimal | None:
-        return None if value is None or value == "" else Decimal(str(value))
-
-    @staticmethod
-    def _end_intent(intent: OrderIntent, status: OrderIntentStatus, reason: str | None, at: datetime) -> None:
-        intent.status = status.value
-        intent.reason = reason
-        intent.dateClosed = at
-
-    def _end_intent_of(self, session: Session, order: Order, status: OrderIntentStatus, reason: str | None, at: datetime) -> None:
-        intent = session.get(OrderIntent, order.intent_id) if order.intent_id is not None else None
-        if intent is not None and intent.status == OrderIntentStatus.PENDING.value:
-            self._end_intent(intent, status, reason, at)
-
-    # What was sent
-
-    def _settle(self, now: datetime) -> None:
-        """What became of the orders that may still be at the broker: those whose
-        fate is not known, each time; those something was said of; then, when it
-        is time, what the broker holds against the books, and every order
-        resting there against the journal."""
-        stamp = now.timestamp()
-        with self.sessions() as session:
-            live = [(order.id, order.status, order.clientOrderId) for order in self._journal.live_orders(session)]
-            holds = bool(self.lots.find_working(session, self.account))
-        hinted, self._hints = self._hints, set()
-        for order_id, status, client_order_id in live:
-            if status == OrderJournalStatus.SENT.value or client_order_id in hinted:
-                self._read_order(order_id, now)
-        if (holds or self._mismatches) and (self._watched_at is None or stamp - self._watched_at >= self.settings.watch_every):
-            self._watch(now)
-        if any(status == OrderJournalStatus.OPEN.value for _, status, _ in live) and (self._audited_at is None or stamp - self._audited_at >= self.settings.audit_every):
-            self._audit(now)
-
-    def _read_order(self, order_id: UUID, now: datetime) -> None:
-        """One order read back at the broker by the name the engine gave it, and what it says written."""
-        with self.sessions() as session:
-            order = self._journal.find_order(session, order_id)
-            if order is None or order.status not in LIVE_ORDER_STATUSES:
-                return
-            symbol, client_order_id = order.symbol, order.clientOrderId
-        held = self._reach(lambda: self.broker.read_order(symbol, client_order_id))
-        with self.sessions() as session:
-            self._apply(session, self._journal.find_order(session, order_id), held, now)
-            session.commit()
-
-    def _apply(self, session: Session, order: Order, held: AccountOrder | None, now: datetime) -> None:
-        """What the broker says of an order written on it and on its lot, together.
-        Nothing is written twice: only what was filled since the last time is
-        counted, and an order ended is left as it ended."""
-        if order.status not in LIVE_ORDER_STATUSES:
-            return
-        at = naive(now)
-        if held is None:
-            # Never heard of — yet, or ever: only once what sent it has expired is it lost.
-            if order.dateExpires is not None and at > order.dateExpires + timedelta(seconds=self.settings.lost_grace):
-                self._end_order(session, order, OrderJournalStatus.LOST, REASON_LOST, at)
-                self._tell_anomaly(SIGNAL_ORDER_LOST, f"An order sent for {order.subject} never reached the broker.", order.clientOrderId, {"purpose": order.purpose, "symbol": order.symbol})
-            return
-        gained = held.filled_quantity - Decimal(order.filledQuantity or 0)
-        if gained <= self.settings.dust:
-            # What a database rounds a quantity by is no fill.
-            gained = Decimal(0)
-        # Its lot as it stood before this answer: a store reading what a lot holds from the journal has not counted it yet.
-        lot = self.lots.find(session, self.account, order.subject) if order.subject is not None else None
-        order.externalId = held.external_id or order.externalId
-        order.filledQuantity = held.filled_quantity
-        order.averagePrice = held.average_price
-        if gained > 0:
-            self._fills_due = True
-        if order.replacedClientOrderId is not None:
-            # It is there: what it replaced no longer is.
-            replaced = self._journal.find_by_client_order_id(session, order.replacedClientOrderId)
-            if replaced is not None and replaced.status in LIVE_ORDER_STATUSES:
-                self._end_order(session, replaced, OrderJournalStatus.CANCELLED, REASON_REPLACED, at)
-        if held.status is OrderStatus.OPEN:
-            order.status = OrderJournalStatus.OPEN.value
-        else:
-            self._end_order(session, order, OrderJournalStatus(held.status.value), held.reason, at)
-        session.flush()
-
-        if order.purpose == OrderPurpose.ENTRY.value:
-            if held.is_open():
-                return
-            if lot is None or lot.status is not LotStatus.REQUESTED:
-                if held.filled_quantity > 0:
-                    self._tell_anomaly(SIGNAL_ORPHAN_FILL, f"An entry was filled for {order.subject}, which was not waiting for one.", order.clientOrderId, {"symbol": order.symbol})
-            elif held.filled_quantity > 0:
-                self.lots.entered(session, lot.id, held.filled_quantity, held.average_price, at)
-                self._end_intent_of(session, order, OrderIntentStatus.DONE, None, at)
-            else:
-                reason = held.reason or "Not filled."
-                self.lots.failed(session, lot.id, reason)
-                self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
-            return
-
-        if gained > 0:
-            self._reduce(session, lot, order, gained, at)
-        elif order.purpose == OrderPurpose.EXIT.value and not held.is_open() and lot is not None and lot.status is LotStatus.CLOSING:
-            # Ended with nothing of it filled: open still.
-            reason = held.reason or "Not filled."
-            self.lots.close_refused(session, lot.id, reason)
-            self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
-        if order.purpose in RESTING_PURPOSES and lot is not None:
-            if not held.is_open() and held.filled_quantity == 0 and order.reason not in (REASON_TAKEN_OFF, REASON_REPLACED):
-                # The broker dropped it by itself: not sent again.
-                self.lots.rest_refused(session, lot.id, held.reason or "Taken off by the broker.")
-            self._write_resting(session, lot.id)
-
-    def _reduce(self, session: Session, lot: Lot | None, order: Order, gained: Decimal, at: datetime) -> None:
-        """What an order closing a lot was filled for, taken off what the lot holds."""
-        self._tries.pop(f"exit:{order.subject}", None)
-        if lot is None or lot.status not in HELD_LOT_STATUSES or not lot.quantity:
-            self._tell_anomaly(
-                SIGNAL_ORPHAN_FILL,
-                f"An order closing {order.subject} was filled for {gained} while that lot holds nothing: the account holds as much less, beyond its lots.",
-                order.clientOrderId,
-                {"purpose": order.purpose, "symbol": order.symbol},
-            )
-            return
-        left = lot.quantity - gained
-        if left <= self.settings.dust:
-            left = Decimal(0)
-        closed = [
-            (Decimal(sent.filledQuantity), Decimal(sent.averagePrice))
-            for sent in self._journal.orders_of(session, lot.id)
-            if sent.purpose in CLOSING_PURPOSES and sent.averagePrice is not None and Decimal(sent.filledQuantity or 0) > 0
-        ]
-        self.lots.exited(session, lot.id, left, average_price(closed), at)
-        if left == 0:
-            self._end_intent_of(session, order, OrderIntentStatus.DONE, None, at)
-
-    def _write_resting(self, session: Session, lot_id: str) -> None:
-        """What rests at the broker for a lot now, by the journal."""
-        resting: dict[str, Decimal | None] = {OrderPurpose.STOP.value: None, OrderPurpose.TARGET.value: None}
-        for order in self._journal.orders_of(session, lot_id):
-            if order.purpose in resting and order.status == OrderJournalStatus.OPEN.value:
-                resting[order.purpose] = Decimal(order.triggerPrice)
-        self.lots.resting(session, lot_id, resting[OrderPurpose.STOP.value], resting[OrderPurpose.TARGET.value])
-
-    @staticmethod
-    def _end_order(session: Session, order: Order, status: OrderJournalStatus, reason: str | None, at: datetime) -> None:
-        order.status = status.value
-        # Taken off by the engine itself, the reason says so, whatever the broker calls it.
-        if not (status is OrderJournalStatus.CANCELLED and order.reason in (REASON_TAKEN_OFF, REASON_REPLACED)):
-            order.reason = reason
-        order.dateClosed = at
-
-    # What is held
-
-    def _book(self, symbol: str, side: PositionSide | None) -> str:
-        return book_of(self.position_mode, symbol, side)
-
-    def _nets(self, lots: list[Lot]) -> dict[str, Decimal]:
-        return books_of(lots, self.position_mode)
-
-    def _differing(self, held: dict[str, Decimal]) -> dict[str, tuple[Decimal, Decimal]]:
-        """The books the broker holds otherwise than they say: what it holds, what they say."""
-        with self.sessions() as session:
-            books = self._nets(self.lots.find_working(session, self.account))
-        return differing_books(held, books, self.settings.dust)
-
-    def _watch(self, now: datetime) -> None:
-        """What the broker holds read against the books. Where they differ, an order
-        resting there was filled, or the account's owner traded by hand: the
-        resting orders of those markets are read back, then the fills. What
-        still differs past `mismatch_grace` is told, and nothing more is opened."""
-        stamp = now.timestamp()
-        self._watched_at = stamp
-        held = held_of(self._reach(self.broker.read_positions), self.position_mode)
-        differing = self._differing(held)
-        if differing:
-            symbols = {book.split("|")[0] for book in differing}
-            with self.sessions() as session:
-                resting = [order.id for order in self._journal.live_orders(session) if order.symbol in symbols]
-            for order_id in resting:
-                self._read_order(order_id, now)
-            self._read_fills(now)
-            differing = self._differing(held)
-        for book in list(self._mismatches):
-            if book not in differing:
-                del self._mismatches[book]
-                self._tell_recovery(SIGNAL_POSITION_MISMATCH, book)
-        for book, (at_broker, said) in differing.items():
-            since = self._mismatches.setdefault(book, stamp)
-            if stamp - since >= self.settings.mismatch_grace:
-                self._tell_anomaly(
-                    SIGNAL_POSITION_MISMATCH,
-                    f"{self.account} holds {at_broker} of {book} at its broker where its lots say {said}: nothing more is opened until they agree.",
-                    book,
-                    {"held": str(at_broker), "said": str(said)},
-                )
-
-    def _audit(self, now: datetime) -> None:
-        """Every order resting at the broker read against the journal: one the
-        journal holds open that no longer rests there is read back."""
-        self._audited_at = now.timestamp()
-        resting = {order.client_order_id for order in self._reach(self.broker.read_open_orders)}
-        with self.sessions() as session:
-            gone = [order.id for order in self._journal.live_orders(session) if order.status == OrderJournalStatus.OPEN.value and order.clientOrderId not in resting]
-        for order_id in gone:
-            self._read_order(order_id, now)
-
-    def _read_fills(self, now: datetime) -> None:
-        """The account's fills since the last one kept, each written once; then those
-        not counted yet: one of an order of the journal adds to what that order
-        paid, one of no order of ours is the account's owner's, by hand — what
-        the account holds beyond its lots moves by as much."""
-        self._fills_due = False
-        if not isinstance(self.broker, AbstractFillReader):
-            return
-        at = naive(now)
-        with self.sessions() as session:
-            last = self._journal.last_fill_at(session)
-        since = (last.replace(tzinfo=UTC) if last is not None else self._started_at) - timedelta(seconds=self.settings.fills_overlap)
-        fills = self._reach(lambda: self.broker.read_fills(since))
-        with self.sessions() as session:
-            known = self._journal.known_fill_ids(session, [fill.external_id for fill in fills])
-            for fill in fills:
-                if fill.external_id in known:
-                    continue
-                known.add(fill.external_id)
-                named = None if fill.client_order_id is None else self._journal.find_by_client_order_id(session, fill.client_order_id)
-                session.add(Fill(
-                    account=self.account,
-                    order_id=None if named is None else named.id,
-                    externalId=fill.external_id,
-                    externalOrderId=fill.order_id,
-                    symbol=fill.symbol,
-                    side=fill.side.value,
-                    quantity=fill.quantity,
-                    price=fill.price,
-                    fee=fill.fee,
-                    feeCurrencyCode=fill.fee_currency_code,
-                    realizedPnl=fill.realized_pnl,
-                    dateExecuted=naive(fill.date_executed),
-                    booked=False,
-                ))
-            session.flush()
-            # An order whose fate is not known may be the one a fill is of: nothing is taken as traded by hand meanwhile.
-            unsettled = self._journal.has_sent(session)
-            paid: set[UUID] = set()
-            for fill in self._journal.unbooked_fills(session):
-                if fill.order_id is None and fill.externalOrderId is not None:
-                    order = self._journal.find_by_external_id(session, fill.externalOrderId)
-                    fill.order_id = None if order is None else order.id
-                if fill.order_id is not None:
-                    fill.booked = True
-                    paid.add(fill.order_id)
-                elif not unsettled:
-                    moved = Decimal(fill.quantity) if fill.side == FillSide.BUY.value else -Decimal(fill.quantity)
-                    self.lots.manual_moved(session, self.account, fill.symbol, None, moved, Decimal(fill.price), at)
-                    fill.booked = True
-            session.flush()
-            for order_id in paid:
-                order = self._journal.find_order(session, order_id)
-                order.fees = self._journal.fees_of_order(session, order_id)
-                session.flush()
-                if order.subject is not None:
-                    self.lots.fees(session, order.subject, self._journal.fees_of_subject(session, order.subject))
-            session.commit()
-
     # What is to be done
-
     def _act(self, now: datetime) -> None:
         """What the lots need of the broker, in the order that matters — what closes,
         what opens, what is to take off, what is to rest, what is to move, the
@@ -564,12 +298,98 @@ class AccountEngine(BaseClass):
                 # No action may be sent now: the rest at a later step, in the same order.
                 break
 
-    def _tried(self, key: str, stamp: float) -> None:
-        """A step sent an action: the same one is not tried again before a while,
-        twice as long each time — whatever it is, nothing is asked of a broker
-        in a loop."""
-        count = self._tries.get(key, (0, 0.0))[0] + 1
-        self._tries[key] = (count, stamp + min(LONGEST_WAIT, self.settings.pace * 2 ** (count - 1)))
+    def _answered(self) -> None:
+        if self._silent_pause:
+            self._silent_pause = 0.0
+            self._tell_recovery(SIGNAL_BROKER_SILENT, None)
+
+    def _apply(self, session: Session, order: Order, held: AccountOrder | None, now: datetime) -> None:
+        """What the broker says of an order written on it and on its lot, together.
+        Nothing is written twice: only what was filled since the last time is
+        counted, and an order ended is left as it ended."""
+        if order.status not in LIVE_ORDER_STATUSES:
+            return
+        at = naive(now)
+        if held is None:
+            # Never heard of — yet, or ever: only once what sent it has expired is it lost.
+            if order.dateExpires is not None and at > order.dateExpires + timedelta(seconds=self.settings.lost_grace):
+                self._end_order(session, order, OrderJournalStatus.LOST, REASON_LOST, at)
+                self._tell_anomaly(SIGNAL_ORDER_LOST, f"An order sent for {order.subject} never reached the broker.", order.clientOrderId, {"purpose": order.purpose, "symbol": order.symbol})
+            return
+        gained = held.filled_quantity - Decimal(order.filledQuantity or 0)
+        if gained <= self.settings.dust:
+            # What a database rounds a quantity by is no fill.
+            gained = Decimal(0)
+        # Its lot as it stood before this answer: a store reading what a lot holds from the journal has not counted it yet.
+        lot = self.lots.find(session, self.account, order.subject) if order.subject is not None else None
+        order.externalId = held.external_id or order.externalId
+        order.filledQuantity = held.filled_quantity
+        order.averagePrice = held.average_price
+        if gained > 0:
+            self._fills_due = True
+        if order.replacedClientOrderId is not None:
+            # It is there: what it replaced no longer is.
+            replaced = self._journal.find_by_client_order_id(session, order.replacedClientOrderId)
+            if replaced is not None and replaced.status in LIVE_ORDER_STATUSES:
+                self._end_order(session, replaced, OrderJournalStatus.CANCELLED, REASON_REPLACED, at)
+        if held.status is OrderStatus.OPEN:
+            order.status = OrderJournalStatus.OPEN.value
+        else:
+            self._end_order(session, order, OrderJournalStatus(held.status.value), held.reason, at)
+        session.flush()
+
+        if order.purpose == OrderPurpose.ENTRY.value:
+            if held.is_open():
+                return
+            if lot is None or lot.status is not LotStatus.REQUESTED:
+                if held.filled_quantity > 0:
+                    self._tell_anomaly(SIGNAL_ORPHAN_FILL, f"An entry was filled for {order.subject}, which was not waiting for one.", order.clientOrderId, {"symbol": order.symbol})
+            elif held.filled_quantity > 0:
+                self.lots.entered(session, lot.id, held.filled_quantity, held.average_price, at)
+                self._end_intent_of(session, order, OrderIntentStatus.DONE, None, at)
+            else:
+                reason = held.reason or "Not filled."
+                self.lots.failed(session, lot.id, reason)
+                self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
+            return
+
+        if gained > 0:
+            self._reduce(session, lot, order, gained, at)
+        elif order.purpose == OrderPurpose.EXIT.value and not held.is_open() and lot is not None and lot.status is LotStatus.CLOSING:
+            # Ended with nothing of it filled: open still.
+            reason = held.reason or "Not filled."
+            self.lots.close_refused(session, lot.id, reason)
+            self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
+        if order.purpose in RESTING_PURPOSES and lot is not None:
+            if not held.is_open() and held.filled_quantity == 0 and order.reason not in (REASON_TAKEN_OFF, REASON_REPLACED):
+                # The broker dropped it by itself: not sent again.
+                self.lots.rest_refused(session, lot.id, held.reason or "Taken off by the broker.")
+            self._write_resting(session, lot.id)
+
+    def _audit(self, now: datetime) -> None:
+        """Every order resting at the broker read against the journal: one the
+        journal holds open that no longer rests there is read back."""
+        self._audited_at = now.timestamp()
+        resting = {order.client_order_id for order in self._reach(self.broker.read_open_orders)}
+        with self.sessions() as session:
+            gone = [order.id for order in self._journal.live_orders(session) if order.status == OrderJournalStatus.OPEN.value and order.clientOrderId not in resting]
+        for order_id in gone:
+            self._read_order(order_id, now)
+
+    # What is held
+    def _book(self, symbol: str, side: PositionSide | None) -> str:
+        return book_of(self.position_mode, symbol, side)
+
+    def _differing(self, held: dict[str, Decimal]) -> dict[str, tuple[Decimal, Decimal]]:
+        """The books the broker holds otherwise than they say: what it holds, what they say."""
+        with self.sessions() as session:
+            books = self._nets(self.lots.find_working(session, self.account))
+        return differing_books(held, books, self.settings.dust)
+
+    def _end_intent_of(self, session: Session, order: Order, status: OrderIntentStatus, reason: str | None, at: datetime) -> None:
+        intent = session.get(OrderIntent, order.intent_id) if order.intent_id is not None else None
+        if intent is not None and intent.status == OrderIntentStatus.PENDING.value:
+            self._end_intent(intent, status, reason, at)
 
     def _enter(self, lot_id: str, asked_at: datetime, now: datetime) -> bool:
         """A lot asked, opened at the market: its size in the account's currency at
@@ -624,17 +444,6 @@ class AccountEngine(BaseClass):
         self._send(lot, OrderPurpose.ENTRY, FillSide.BUY if long else FillSide.SELL, quantity, OrderType.MARKET, None, False, now)
         return True
 
-    def _refuse_entry(self, lot_id: str, reason: str, now: datetime) -> bool:
-        at = naive(now)
-        with self.sessions() as session:
-            self.lots.failed(session, lot_id, reason)
-            for intent in self._journal.pending_intents(session):
-                if intent.subject == lot_id and intent.action == OrderIntentAction.OPEN.value:
-                    self._end_intent(intent, OrderIntentStatus.REFUSED, reason, at)
-            session.commit()
-        self.logger.warning("Lot %s: %s", lot_id, reason)
-        return True
-
     def _exit(self, lot_id: str, now: datetime) -> bool:
         """A lot asked closed, sold — bought back, short — for what it holds. The
         order only reduces where it reduces what the account holds, never past
@@ -666,6 +475,197 @@ class AccountEngine(BaseClass):
         )
         return True
 
+    # The broker
+    def _market(self, symbol: str, stamp: float) -> ListedMarket | None:
+        """One of the broker's markets, listed again when the list is old."""
+        if isinstance(self.broker, AbstractMarketListReader) and (self._markets_at is None or stamp - self._markets_at >= self.settings.markets_every):
+            self._markets = {market.symbol: market for market in self._reach(self.broker.read_markets)}
+            self._markets_at = stamp
+        return self._markets.get(symbol)
+
+    def _move(self, order_id: UUID, now: datetime) -> bool:
+        """A resting order replaced by one at the price now asked, for what its lot
+        holds now, in one action at the broker."""
+        stamp = now.timestamp()
+        if not self._budget.can_act(stamp):
+            return False
+        with self.sessions() as session:
+            order = self._journal.find_order(session, order_id)
+            if order is None or order.status != OrderJournalStatus.OPEN.value:
+                return True
+            lot = self.lots.find(session, self.account, order.subject)
+            purpose, side, order_type = order.purpose, FillSide(order.side), OrderType(order.type)
+        if lot is None or lot.status is not LotStatus.OPEN or lot.resting_error is not None or not lot.quantity:
+            return True
+        wanted = lot.stop_price if purpose == OrderPurpose.STOP.value else lot.target_price
+        if wanted is None:
+            return True
+        market = self._market(lot.symbol, stamp)
+        if not self._budget.may_act(stamp):
+            return False
+        self._tried(f"move:{order_id}", stamp)
+        self._send(
+            lot, OrderPurpose(purpose), side, to_step(lot.quantity, None if market is None else market.quantity_step),
+            order_type, wanted, True, now, replaces=order_id,
+        )
+        return True
+
+    def _nets(self, lots: list[Lot]) -> dict[str, Decimal]:
+        return books_of(lots, self.position_mode)
+
+    def _reach(self, call: Callable[[], T]) -> T:
+        """A call to the broker. A refusal is an answer, and goes on to whoever asked.
+        No answer stops the pass and pauses the engine: asked again in a loop, a
+        broker out of reach is only kept out of reach."""
+        try:
+            result = call()
+        except BrokerRefusalException:
+            self._answered()
+            raise
+        except BrokerException as silence:
+            stamp = self.clock().timestamp()
+            self._silent_pause = min(60.0, self._silent_pause * 2) if self._silent_pause else self.settings.unreachable_pause
+            self._silent_until = stamp + self._silent_pause
+            self._tell_failure(SIGNAL_BROKER_SILENT, str(silence))
+            raise BrokerSilentException(message=str(silence)) from silence
+        self._answered()
+        return result
+
+    def _read_fills(self, now: datetime) -> None:
+        """The account's fills since the last one kept, each written once; then those
+        not counted yet: one of an order of the journal adds to what that order
+        paid, one of no order of ours is the account's owner's, by hand — what
+        the account holds beyond its lots moves by as much."""
+        self._fills_due = False
+        if not isinstance(self.broker, AbstractFillReader):
+            return
+        at = naive(now)
+        with self.sessions() as session:
+            last = self._journal.last_fill_at(session)
+        since = (last.replace(tzinfo=UTC) if last is not None else self._started_at) - timedelta(seconds=self.settings.fills_overlap)
+        fills = self._reach(lambda: self.broker.read_fills(since))
+        with self.sessions() as session:
+            known = self._journal.known_fill_ids(session, [fill.external_id for fill in fills])
+            for fill in fills:
+                if fill.external_id in known:
+                    continue
+                known.add(fill.external_id)
+                named = None if fill.client_order_id is None else self._journal.find_by_client_order_id(session, fill.client_order_id)
+                session.add(Fill(
+                    account=self.account,
+                    order_id=None if named is None else named.id,
+                    externalId=fill.external_id,
+                    externalOrderId=fill.order_id,
+                    symbol=fill.symbol,
+                    side=fill.side.value,
+                    quantity=fill.quantity,
+                    price=fill.price,
+                    fee=fill.fee,
+                    feeCurrencyCode=fill.fee_currency_code,
+                    realizedPnl=fill.realized_pnl,
+                    dateExecuted=naive(fill.date_executed),
+                    booked=False,
+                ))
+            session.flush()
+            # An order whose fate is not known may be the one a fill is of: nothing is taken as traded by hand meanwhile.
+            unsettled = self._journal.has_sent(session)
+            paid: set[UUID] = set()
+            for fill in self._journal.unbooked_fills(session):
+                if fill.order_id is None and fill.externalOrderId is not None:
+                    order = self._journal.find_by_external_id(session, fill.externalOrderId)
+                    fill.order_id = None if order is None else order.id
+                if fill.order_id is not None:
+                    fill.booked = True
+                    paid.add(fill.order_id)
+                elif not unsettled:
+                    moved = Decimal(fill.quantity) if fill.side == FillSide.BUY.value else -Decimal(fill.quantity)
+                    self.lots.manual_moved(session, self.account, fill.symbol, None, moved, Decimal(fill.price), at)
+                    fill.booked = True
+            session.flush()
+            for order_id in paid:
+                order = self._journal.find_order(session, order_id)
+                order.fees = self._journal.fees_of_order(session, order_id)
+                session.flush()
+                if order.subject is not None:
+                    self.lots.fees(session, order.subject, self._journal.fees_of_subject(session, order.subject))
+            session.commit()
+
+    def _read_order(self, order_id: UUID, now: datetime) -> None:
+        """One order read back at the broker by the name the engine gave it, and what it says written."""
+        with self.sessions() as session:
+            order = self._journal.find_order(session, order_id)
+            if order is None or order.status not in LIVE_ORDER_STATUSES:
+                return
+            symbol, client_order_id = order.symbol, order.clientOrderId
+        held = self._reach(lambda: self.broker.read_order(symbol, client_order_id))
+        with self.sessions() as session:
+            self._apply(session, self._journal.find_order(session, order_id), held, now)
+            session.commit()
+
+    def _reduce(self, session: Session, lot: Lot | None, order: Order, gained: Decimal, at: datetime) -> None:
+        """What an order closing a lot was filled for, taken off what the lot holds."""
+        self._tries.pop(f"exit:{order.subject}", None)
+        if lot is None or lot.status not in HELD_LOT_STATUSES or not lot.quantity:
+            self._tell_anomaly(
+                SIGNAL_ORPHAN_FILL,
+                f"An order closing {order.subject} was filled for {gained} while that lot holds nothing: the account holds as much less, beyond its lots.",
+                order.clientOrderId,
+                {"purpose": order.purpose, "symbol": order.symbol},
+            )
+            return
+        left = lot.quantity - gained
+        if left <= self.settings.dust:
+            left = Decimal(0)
+        closed = [
+            (Decimal(sent.filledQuantity), Decimal(sent.averagePrice))
+            for sent in self._journal.orders_of(session, lot.id)
+            if sent.purpose in CLOSING_PURPOSES and sent.averagePrice is not None and Decimal(sent.filledQuantity or 0) > 0
+        ]
+        self.lots.exited(session, lot.id, left, average_price(closed), at)
+        if left == 0:
+            self._end_intent_of(session, order, OrderIntentStatus.DONE, None, at)
+
+    def _refuse_entry(self, lot_id: str, reason: str, now: datetime) -> bool:
+        at = naive(now)
+        with self.sessions() as session:
+            self.lots.failed(session, lot_id, reason)
+            for intent in self._journal.pending_intents(session):
+                if intent.subject == lot_id and intent.action == OrderIntentAction.OPEN.value:
+                    self._end_intent(intent, OrderIntentStatus.REFUSED, reason, at)
+            session.commit()
+        self.logger.warning("Lot %s: %s", lot_id, reason)
+        return True
+
+    def _refused(self, order_id: UUID, refusal: BrokerRefusalException, now: datetime) -> None:
+        """The broker said no: the order is not there. Asked too much, it is asked
+        again at its turn; the order it was to replace gone, that one is read
+        back; anything else is said on its lot, and not asked again."""
+        at = naive(now)
+        reason = str(refusal)
+        with self.sessions() as session:
+            order = self._journal.find_order(session, order_id)
+            self._end_order(session, order, OrderJournalStatus.REFUSED, reason, at)
+            replaced = None if order.replacedClientOrderId is None else self._journal.find_by_client_order_id(session, order.replacedClientOrderId)
+            if replaced is not None and replaced.status in LIVE_ORDER_STATUSES:
+                # Not replaced after all: it rests as it was.
+                replaced.reason = None
+            replaced_id = None if replaced is None else replaced.id
+            if refusal.kind is RefusalKind.OTHER:
+                if order.purpose == OrderPurpose.ENTRY.value:
+                    self.lots.failed(session, order.subject, reason)
+                    self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
+                elif order.purpose == OrderPurpose.EXIT.value:
+                    self.lots.close_refused(session, order.subject, reason)
+                    self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
+                else:
+                    self.lots.rest_refused(session, order.subject, reason)
+            session.commit()
+        self.logger.warning("Order %s refused: %s", order_id.hex, reason)
+        if refusal.kind is RefusalKind.RATE_LIMITED:
+            self._budget.calm(now.timestamp())
+        elif refusal.kind is RefusalKind.GONE and replaced_id is not None:
+            self._read_order(replaced_id, now)
+
     def _rest(self, lot_id: str, purpose: str, now: datetime) -> bool:
         """A price an open lot is to close at, resting at the broker: a stop or a
         target for what it holds, only ever reducing. A lot the other way from
@@ -695,57 +695,43 @@ class AccountEngine(BaseClass):
         )
         return True
 
-    def _move(self, order_id: UUID, now: datetime) -> bool:
-        """A resting order replaced by one at the price now asked, for what its lot
-        holds now, in one action at the broker."""
-        stamp = now.timestamp()
-        if not self._budget.can_act(stamp):
-            return False
+    # What is asked
+    def _review_intents(self, now: datetime) -> None:
+        """Each intent waiting looked at against its lot: one whose lot already says
+        how it ended is ended; a closing asked of an open lot is taken up; the
+        prices asked to rest are written on the lot, the latest asked alone."""
+        at = naive(now)
         with self.sessions() as session:
-            order = self._journal.find_order(session, order_id)
-            if order is None or order.status != OrderJournalStatus.OPEN.value:
-                return True
-            lot = self.lots.find(session, self.account, order.subject)
-            purpose, side, order_type = order.purpose, FillSide(order.side), OrderType(order.type)
-        if lot is None or lot.status is not LotStatus.OPEN or lot.resting_error is not None or not lot.quantity:
-            return True
-        wanted = lot.stop_price if purpose == OrderPurpose.STOP.value else lot.target_price
-        if wanted is None:
-            return True
-        market = self._market(lot.symbol, stamp)
-        if not self._budget.may_act(stamp):
-            return False
-        self._tried(f"move:{order_id}", stamp)
-        self._send(
-            lot, OrderPurpose(purpose), side, to_step(lot.quantity, None if market is None else market.quantity_step),
-            order_type, wanted, True, now, replaces=order_id,
-        )
-        return True
-
-    def _take_off(self, order_id: UUID, now: datetime) -> bool:
-        """A resting order taken off. Whatever the broker answers, how the order
-        ended is read back there: refused as gone, it was filled or taken off
-        already, and the reading says which."""
-        stamp = now.timestamp()
-        if not self._budget.may_act(stamp):
-            return False
-        with self.sessions() as session:
-            order = self._journal.find_order(session, order_id)
-            if order is None or order.status != OrderJournalStatus.OPEN.value:
-                return True
-            order.reason = REASON_TAKEN_OFF
-            symbol, client_order_id, external_id = order.symbol, order.clientOrderId, order.externalId
+            pending = self._journal.pending_intents(session)
+            latest_rest = {intent.subject: intent.id for intent in pending if intent.action == OrderIntentAction.REST.value}
+            closing: set[str] = set()
+            for intent in pending:
+                lot = self.lots.find(session, self.account, intent.subject)
+                if lot is None:
+                    self._end_intent(intent, OrderIntentStatus.REFUSED, "No such lot on this account.", at)
+                elif intent.action == OrderIntentAction.OPEN.value:
+                    if lot.status is LotStatus.FAILED:
+                        self._end_intent(intent, OrderIntentStatus.REFUSED, None, at)
+                    elif lot.status is not LotStatus.REQUESTED:
+                        self._end_intent(intent, OrderIntentStatus.DONE, None, at)
+                elif intent.action == OrderIntentAction.CLOSE.value:
+                    if lot.status in (LotStatus.CLOSED, LotStatus.FAILED):
+                        self._end_intent(intent, OrderIntentStatus.DONE if lot.status is LotStatus.CLOSED else OrderIntentStatus.REFUSED, None, at)
+                    elif intent.subject in closing:
+                        self._end_intent(intent, OrderIntentStatus.SUPERSEDED, "Asked closed already.", at)
+                    else:
+                        closing.add(intent.subject)
+                        if lot.status is LotStatus.OPEN:
+                            self.lots.closing(session, lot.id)
+                elif intent.id != latest_rest[intent.subject]:
+                    self._end_intent(intent, OrderIntentStatus.SUPERSEDED, "Other prices asked since.", at)
+                elif lot.status in (LotStatus.REQUESTED, LotStatus.OPEN) and not lot.manual:
+                    parameters = intent.parameters or {}
+                    self.lots.levels(session, lot.id, self._price_of(parameters.get(PARAMETER_STOP)), self._price_of(parameters.get(PARAMETER_TARGET)))
+                    self._end_intent(intent, OrderIntentStatus.DONE, None, at)
+                else:
+                    self._end_intent(intent, OrderIntentStatus.REFUSED, "Its lot rests nothing: closing, closed, or held by hand.", at)
             session.commit()
-        self._tried(f"off:{order_id}", stamp)
-        try:
-            self._reach(lambda: self.broker.cancel_order(symbol, client_order_id, external_id))
-        except BrokerRefusalException as refusal:
-            if refusal.kind is RefusalKind.RATE_LIMITED:
-                self._budget.calm(stamp)
-                return False
-            self.logger.info("Order %s not taken off: %s", client_order_id, refusal)
-        self._read_order(order_id, now)
-        return True
 
     def _send(
         self,
@@ -819,76 +805,49 @@ class AccountEngine(BaseClass):
             self._apply(session, self._journal.find_order(session, order_id), held, now)
             session.commit()
 
-    def _refused(self, order_id: UUID, refusal: BrokerRefusalException, now: datetime) -> None:
-        """The broker said no: the order is not there. Asked too much, it is asked
-        again at its turn; the order it was to replace gone, that one is read
-        back; anything else is said on its lot, and not asked again."""
-        at = naive(now)
-        reason = str(refusal)
+    # What was sent
+    def _settle(self, now: datetime) -> None:
+        """What became of the orders that may still be at the broker: those whose
+        fate is not known, each time; those something was said of; then, when it
+        is time, what the broker holds against the books, and every order
+        resting there against the journal."""
+        stamp = now.timestamp()
+        with self.sessions() as session:
+            live = [(order.id, order.status, order.clientOrderId) for order in self._journal.live_orders(session)]
+            holds = bool(self.lots.find_working(session, self.account))
+        hinted, self._hints = self._hints, set()
+        for order_id, status, client_order_id in live:
+            if status == OrderJournalStatus.SENT.value or client_order_id in hinted:
+                self._read_order(order_id, now)
+        if (holds or self._mismatches) and (self._watched_at is None or stamp - self._watched_at >= self.settings.watch_every):
+            self._watch(now)
+        if any(status == OrderJournalStatus.OPEN.value for _, status, _ in live) and (self._audited_at is None or stamp - self._audited_at >= self.settings.audit_every):
+            self._audit(now)
+
+    def _take_off(self, order_id: UUID, now: datetime) -> bool:
+        """A resting order taken off. Whatever the broker answers, how the order
+        ended is read back there: refused as gone, it was filled or taken off
+        already, and the reading says which."""
+        stamp = now.timestamp()
+        if not self._budget.may_act(stamp):
+            return False
         with self.sessions() as session:
             order = self._journal.find_order(session, order_id)
-            self._end_order(session, order, OrderJournalStatus.REFUSED, reason, at)
-            replaced = None if order.replacedClientOrderId is None else self._journal.find_by_client_order_id(session, order.replacedClientOrderId)
-            if replaced is not None and replaced.status in LIVE_ORDER_STATUSES:
-                # Not replaced after all: it rests as it was.
-                replaced.reason = None
-            replaced_id = None if replaced is None else replaced.id
-            if refusal.kind is RefusalKind.OTHER:
-                if order.purpose == OrderPurpose.ENTRY.value:
-                    self.lots.failed(session, order.subject, reason)
-                    self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
-                elif order.purpose == OrderPurpose.EXIT.value:
-                    self.lots.close_refused(session, order.subject, reason)
-                    self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
-                else:
-                    self.lots.rest_refused(session, order.subject, reason)
+            if order is None or order.status != OrderJournalStatus.OPEN.value:
+                return True
+            order.reason = REASON_TAKEN_OFF
+            symbol, client_order_id, external_id = order.symbol, order.clientOrderId, order.externalId
             session.commit()
-        self.logger.warning("Order %s refused: %s", order_id.hex, reason)
-        if refusal.kind is RefusalKind.RATE_LIMITED:
-            self._budget.calm(now.timestamp())
-        elif refusal.kind is RefusalKind.GONE and replaced_id is not None:
-            self._read_order(replaced_id, now)
-
-    # The broker
-
-    def _market(self, symbol: str, stamp: float) -> ListedMarket | None:
-        """One of the broker's markets, listed again when the list is old."""
-        if isinstance(self.broker, AbstractMarketListReader) and (self._markets_at is None or stamp - self._markets_at >= self.settings.markets_every):
-            self._markets = {market.symbol: market for market in self._reach(self.broker.read_markets)}
-            self._markets_at = stamp
-        return self._markets.get(symbol)
-
-    def _reach(self, call: Callable[[], T]) -> T:
-        """A call to the broker. A refusal is an answer, and goes on to whoever asked.
-        No answer stops the pass and pauses the engine: asked again in a loop, a
-        broker out of reach is only kept out of reach."""
+        self._tried(f"off:{order_id}", stamp)
         try:
-            result = call()
-        except BrokerRefusalException:
-            self._answered()
-            raise
-        except BrokerException as silence:
-            stamp = self.clock().timestamp()
-            self._silent_pause = min(60.0, self._silent_pause * 2) if self._silent_pause else self.settings.unreachable_pause
-            self._silent_until = stamp + self._silent_pause
-            self._tell_failure(SIGNAL_BROKER_SILENT, str(silence))
-            raise BrokerSilentException(message=str(silence)) from silence
-        self._answered()
-        return result
-
-    def _answered(self) -> None:
-        if self._silent_pause:
-            self._silent_pause = 0.0
-            self._tell_recovery(SIGNAL_BROKER_SILENT, None)
-
-    # What it tells
-
-    def _tell_pace(self, was_paced: bool, stamp: float) -> None:
-        paced = self._budget.paced(stamp)
-        if paced and not was_paced:
-            self._tell_anomaly(SIGNAL_ALLOWANCE_SPENT, f"{self.account} has spent its allowance of actions: one every {self.settings.pace:g} s from now.", None, {})
-        elif was_paced and not paced:
-            self._tell_recovery(SIGNAL_ALLOWANCE_SPENT, None)
+            self._reach(lambda: self.broker.cancel_order(symbol, client_order_id, external_id))
+        except BrokerRefusalException as refusal:
+            if refusal.kind is RefusalKind.RATE_LIMITED:
+                self._budget.calm(stamp)
+                return False
+            self.logger.info("Order %s not taken off: %s", client_order_id, refusal)
+        self._read_order(order_id, now)
+        return True
 
     def _tell_anomaly(self, code: str, message: str, fingerprint: str | None, context: dict[str, Any]) -> None:
         key = f"{code}:{fingerprint}"
@@ -908,6 +867,14 @@ class AccountEngine(BaseClass):
         if self.reporter is not None:
             self.reporter.failure(self.remote_key, code, message, {"account": self.account})
 
+    # What it tells
+    def _tell_pace(self, was_paced: bool, stamp: float) -> None:
+        paced = self._budget.paced(stamp)
+        if paced and not was_paced:
+            self._tell_anomaly(SIGNAL_ALLOWANCE_SPENT, f"{self.account} has spent its allowance of actions: one every {self.settings.pace:g} s from now.", None, {})
+        elif was_paced and not paced:
+            self._tell_recovery(SIGNAL_ALLOWANCE_SPENT, None)
+
     def _tell_recovery(self, code: str, fingerprint: str | None) -> None:
         key = f"{code}:{fingerprint}"
         if key not in self._told:
@@ -916,3 +883,49 @@ class AccountEngine(BaseClass):
         self.logger.info("%s: recovered (%s)", code, fingerprint)
         if self.reporter is not None:
             self.reporter.recovery(self.remote_key, code, fingerprint=fingerprint)
+
+    def _tried(self, key: str, stamp: float) -> None:
+        """A step sent an action: the same one is not tried again before a while,
+        twice as long each time — whatever it is, nothing is asked of a broker
+        in a loop."""
+        count = self._tries.get(key, (0, 0.0))[0] + 1
+        self._tries[key] = (count, stamp + min(LONGEST_WAIT, self.settings.pace * 2 ** (count - 1)))
+
+    def _watch(self, now: datetime) -> None:
+        """What the broker holds read against the books. Where they differ, an order
+        resting there was filled, or the account's owner traded by hand: the
+        resting orders of those markets are read back, then the fills. What
+        still differs past `mismatch_grace` is told, and nothing more is opened."""
+        stamp = now.timestamp()
+        self._watched_at = stamp
+        held = held_of(self._reach(self.broker.read_positions), self.position_mode)
+        differing = self._differing(held)
+        if differing:
+            symbols = {book.split("|")[0] for book in differing}
+            with self.sessions() as session:
+                resting = [order.id for order in self._journal.live_orders(session) if order.symbol in symbols]
+            for order_id in resting:
+                self._read_order(order_id, now)
+            self._read_fills(now)
+            differing = self._differing(held)
+        for book in list(self._mismatches):
+            if book not in differing:
+                del self._mismatches[book]
+                self._tell_recovery(SIGNAL_POSITION_MISMATCH, book)
+        for book, (at_broker, said) in differing.items():
+            since = self._mismatches.setdefault(book, stamp)
+            if stamp - since >= self.settings.mismatch_grace:
+                self._tell_anomaly(
+                    SIGNAL_POSITION_MISMATCH,
+                    f"{self.account} holds {at_broker} of {book} at its broker where its lots say {said}: nothing more is opened until they agree.",
+                    book,
+                    {"held": str(at_broker), "said": str(said)},
+                )
+
+    def _write_resting(self, session: Session, lot_id: str) -> None:
+        """What rests at the broker for a lot now, by the journal."""
+        resting: dict[str, Decimal | None] = {OrderPurpose.STOP.value: None, OrderPurpose.TARGET.value: None}
+        for order in self._journal.orders_of(session, lot_id):
+            if order.purpose in resting and order.status == OrderJournalStatus.OPEN.value:
+                resting[order.purpose] = Decimal(order.triggerPrice)
+        self.lots.resting(session, lot_id, resting[OrderPurpose.STOP.value], resting[OrderPurpose.TARGET.value])

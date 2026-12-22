@@ -19,6 +19,11 @@ class EngineAccounts(BaseClass):
     operator set it: read here, never written — the one setting that says who
     acts on an account is not an engine's to change."""
 
+    def engaged(self, session: Session) -> dict[str, EngineHold]:
+        """The accounts an engine runs for, observed or held, by name."""
+        rows = session.execute(select(EngineAccount.account, EngineAccount.hold).where(EngineAccount.hold != EngineHold.NONE.value))
+        return {account: EngineHold(hold) for account, hold in rows}
+
     def hold_of(self, session: Session, account: str) -> EngineHold:
         """How an account is held: not at all, for one never set."""
         hold = session.scalar(select(EngineAccount.hold).where(EngineAccount.account == account))
@@ -28,8 +33,3 @@ class EngineAccounts(BaseClass):
         """Whether an engine is the one acting on that account: what whoever decides
         asks before writing an intent rather than acting as before."""
         return self.hold_of(session, account) is EngineHold.HOLDING
-
-    def engaged(self, session: Session) -> dict[str, EngineHold]:
-        """The accounts an engine runs for, observed or held, by name."""
-        rows = session.execute(select(EngineAccount.account, EngineAccount.hold).where(EngineAccount.hold != EngineHold.NONE.value))
-        return {account: EngineHold(hold) for account, hold in rows}

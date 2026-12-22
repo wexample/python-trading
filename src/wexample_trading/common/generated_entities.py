@@ -6,7 +6,6 @@ from wexample_trading.entity.order import Order
 from wexample_trading.entity.order_intent import OrderIntent
 from wexample_trading.entity.paper_ledger import PaperLedger
 
-
 generated_entities = [
     EngineAccount,
     Fill,

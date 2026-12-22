@@ -1,4 +1,6 @@
-from sqlalchemy import DateTime, JSON, String
+from __future__ import annotations
+
+from sqlalchemy import JSON, DateTime, String
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column
 
 
@@ -15,8 +17,8 @@ class PaperLedgerGenerated:
     def account(cls) -> Mapped[object]:
         return mapped_column(String(64), nullable=False)
     @declared_attr
-    def state(cls) -> Mapped[object]:
-        return mapped_column(JSON, nullable=False)
-    @declared_attr
     def dateUpdated(cls) -> Mapped[object]:
         return mapped_column('date_updated', DateTime, nullable=False)
+    @declared_attr
+    def state(cls) -> Mapped[object]:
+        return mapped_column(JSON, nullable=False)

@@ -24,6 +24,31 @@ class AbstractLotStore:
     through that session and commits nothing itself."""
 
     @abstract_method
+    def close_refused(self, session: Session, lot_id: str, reason: str) -> None:
+        """Its closing refused: open still, and why."""
+
+    @abstract_method
+    def closing(self, session: Session, lot_id: str) -> None:
+        """Asked closed: the engine has taken it up."""
+
+    @abstract_method
+    def entered(self, session: Session, lot_id: str, quantity: Decimal, price: Decimal, at: datetime) -> None:
+        """Its entry filled: open, holding `quantity` bought or sold at `price` on average."""
+
+    @abstract_method
+    def exited(self, session: Session, lot_id: str, quantity_left: Decimal, price: Decimal, at: datetime) -> None:
+        """Some of it closed: what it still holds, and the average price of what was
+        closed of it so far. Nothing left, it is closed, at that price and moment."""
+
+    @abstract_method
+    def failed(self, session: Session, lot_id: str, reason: str) -> None:
+        """Its entry refused: never opened, and why."""
+
+    @abstract_method
+    def fees(self, session: Session, lot_id: str, total: Decimal) -> None:
+        """What its orders paid in all, in the account's currency."""
+
+    @abstract_method
     def find(self, session: Session, account: str, lot_id: str) -> Lot | None:
         """One lot of that account, whatever its status; none of that name there."""
 
@@ -33,41 +58,8 @@ class AbstractLotStore:
         beyond them by hand (`manual`) with them."""
 
     @abstract_method
-    def entered(self, session: Session, lot_id: str, quantity: Decimal, price: Decimal, at: datetime) -> None:
-        """Its entry filled: open, holding `quantity` bought or sold at `price` on average."""
-
-    @abstract_method
-    def failed(self, session: Session, lot_id: str, reason: str) -> None:
-        """Its entry refused: never opened, and why."""
-
-    @abstract_method
-    def closing(self, session: Session, lot_id: str) -> None:
-        """Asked closed: the engine has taken it up."""
-
-    @abstract_method
-    def exited(self, session: Session, lot_id: str, quantity_left: Decimal, price: Decimal, at: datetime) -> None:
-        """Some of it closed: what it still holds, and the average price of what was
-        closed of it so far. Nothing left, it is closed, at that price and moment."""
-
-    @abstract_method
-    def close_refused(self, session: Session, lot_id: str, reason: str) -> None:
-        """Its closing refused: open still, and why."""
-
-    @abstract_method
     def levels(self, session: Session, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
         """The prices it is asked to close at at the broker from now on; none, no longer."""
-
-    @abstract_method
-    def resting(self, session: Session, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
-        """What rests at the broker for it now: its stop's price and its target's, none where none rests."""
-
-    @abstract_method
-    def rest_refused(self, session: Session, lot_id: str, reason: str) -> None:
-        """The broker refused to rest its prices: why — the engine sends none again."""
-
-    @abstract_method
-    def fees(self, session: Session, lot_id: str, total: Decimal) -> None:
-        """What its orders paid in all, in the account's currency."""
 
     @abstract_method
     def manual_moved(
@@ -78,3 +70,11 @@ class AbstractLotStore:
         holds there beyond the application's lots changes by as much. `side` is
         the side traded on an account holding a long and a short side by side;
         none on one holding their sum."""
+
+    @abstract_method
+    def rest_refused(self, session: Session, lot_id: str, reason: str) -> None:
+        """The broker refused to rest its prices: why — the engine sends none again."""
+
+    @abstract_method
+    def resting(self, session: Session, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
+        """What rests at the broker for it now: its stop's price and its target's, none where none rests."""

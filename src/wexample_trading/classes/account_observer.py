@@ -47,8 +47,8 @@ class AccountObserver(BaseClass):
     _differing: dict[str, float] = private_field(factory=dict, description="The books the broker holds otherwise now, and since when.")
     _longest: float = private_field(default=0.0, description="The longest the books and the broker disagreed, in seconds.")
     _mismatches: int = private_field(default=0, description="How many times they disagreed.")
-    _planned_at: float | None = private_field(default=None, description="When taking the account over was last rehearsed.")
     _plan: dict[str, int] = private_field(factory=dict, description="What the last rehearsal counted.")
+    _planned_at: float | None = private_field(default=None, description="When taking the account over was last rehearsed.")
     _silences: int = private_field(default=0, description="How many times the broker gave no answer.")
     _silent_pause: float = private_field(default=0.0, description="How long it last waited for a silent broker.")
     _silent_until: float = private_field(default=0.0, description="Until when nothing is asked of a silent broker.")
@@ -56,6 +56,18 @@ class AccountObserver(BaseClass):
     _told: set[str] = private_field(factory=set, description="The books already said to disagree for too long.")
     _watched_at: float | None = private_field(default=None, description="When the account was last read against the books.")
     _watches: int = private_field(default=0, description="How many times it was.")
+
+    def report(self) -> dict[str, Any]:
+        """What was seen since it started."""
+        return {
+            "watches": self._watches,
+            "mismatches": self._mismatches,
+            "stops": self._stops,
+            "longest_mismatch": round(self._longest, 1),
+            "differing_now": sorted(self._differing),
+            "silences": self._silences,
+            **self._plan,
+        }
 
     def step(self) -> None:
         stamp = self.clock().timestamp()
@@ -74,17 +86,17 @@ class AccountObserver(BaseClass):
             return
         self._silent_pause = 0.0
 
-    def report(self) -> dict[str, Any]:
-        """What was seen since it started."""
-        return {
-            "watches": self._watches,
-            "mismatches": self._mismatches,
-            "stops": self._stops,
-            "longest_mismatch": round(self._longest, 1),
-            "differing_now": sorted(self._differing),
-            "silences": self._silences,
-            **self._plan,
-        }
+    def _rehearse(self, stamp: float) -> None:
+        """Taking the account over, rehearsed: read, counted, nothing written."""
+        self._planned_at = stamp
+        plan = AccountTakeover(
+            account=self.account, broker=self.broker, lots=self.lots, sessions=self.sessions, clock=self.clock,
+            position_mode=self.position_mode, settings=self.settings, logger=self.logger,
+        ).plan()
+        counted = {"resting_matched": len(plan["matched"]), "resting_strays": len(plan["strays"]), "prices_bare": len(plan["bare"]), "books_beyond": len(plan["beyond"])}
+        if counted != self._plan:
+            self._plan = counted
+            self.logger.info("%s: taking it over would find %s", self.account, counted)
 
     def _watch(self, stamp: float) -> None:
         """What the broker holds against the books. The books are read first: a lot
@@ -113,15 +125,3 @@ class AccountObserver(BaseClass):
                     "%s: %s held %s at the broker, %s in the books, for %.0f s: an engine would open nothing more",
                     self.account, book, held, said, lasted,
                 )
-
-    def _rehearse(self, stamp: float) -> None:
-        """Taking the account over, rehearsed: read, counted, nothing written."""
-        self._planned_at = stamp
-        plan = AccountTakeover(
-            account=self.account, broker=self.broker, lots=self.lots, sessions=self.sessions, clock=self.clock,
-            position_mode=self.position_mode, settings=self.settings, logger=self.logger,
-        ).plan()
-        counted = {"resting_matched": len(plan["matched"]), "resting_strays": len(plan["strays"]), "prices_bare": len(plan["bare"]), "books_beyond": len(plan["beyond"])}
-        if counted != self._plan:
-            self._plan = counted
-            self.logger.info("%s: taking it over would find %s", self.account, counted)

@@ -2,24 +2,12 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
-
 from harness import ACCOUNT, Harness, SqlLotStore
 from wexample_remote_market_broker import FillSide, OrderType
 
 from wexample_trading.classes.account_observer import AccountObserver
 
 ACTIONS = ("place_order", "cancel_order", "modify_order", "set_leverage")
-
-
-def observer(account: Harness) -> AccountObserver:
-    return AccountObserver(account=ACCOUNT, broker=account.broker, lots=SqlLotStore(), sessions=account.factory.create_session, clock=account.clock)
-
-
-def watch(account: Harness, watching: AccountObserver, seconds: int) -> None:
-    for _ in range(seconds):
-        account.clock.pass_seconds(1)
-        watching.step()
 
 
 def lag(account: Harness, symbol: str, quantity: str | None) -> None:
@@ -30,6 +18,22 @@ def lag(account: Harness, symbol: str, quantity: str | None) -> None:
     else:
         state.positions[symbol] = {"quantity": quantity, "entry_price": "100"}
     account.paper.ledger.save("default", state)
+
+
+def observer(account: Harness) -> AccountObserver:
+    return AccountObserver(account=ACCOUNT, broker=account.broker, lots=SqlLotStore(), sessions=account.factory.create_session, clock=account.clock)
+
+
+def test_a_broker_that_does_not_answer_is_counted_and_asked_less_often(account: Harness) -> None:
+    account.left_by_another("BTC", "long", "0.5")
+    watching = observer(account)
+    account.broker.fail("read_positions", times=10_000)
+    calls = len(account.broker.calls)
+
+    watch(account, watching, 300)
+
+    assert 3 <= watching.report()["silences"] <= 12
+    assert len(account.broker.calls) - calls <= 12
 
 
 def test_an_account_whose_books_agree_with_its_broker_is_said_so(account: Harness) -> None:
@@ -74,13 +78,7 @@ def test_books_lagging_a_moment_are_counted_those_lagging_too_long_would_stop_an
     assert not any(method in account.broker.calls for method in ACTIONS)
 
 
-def test_a_broker_that_does_not_answer_is_counted_and_asked_less_often(account: Harness) -> None:
-    account.left_by_another("BTC", "long", "0.5")
-    watching = observer(account)
-    account.broker.fail("read_positions", times=10_000)
-    calls = len(account.broker.calls)
-
-    watch(account, watching, 300)
-
-    assert 3 <= watching.report()["silences"] <= 12
-    assert len(account.broker.calls) - calls <= 12
+def watch(account: Harness, watching: AccountObserver, seconds: int) -> None:
+    for _ in range(seconds):
+        account.clock.pass_seconds(1)
+        watching.step()

@@ -7,21 +7,6 @@ from decimal import Decimal
 from harness import Harness, near
 
 
-def test_an_entry_filled_in_part_opens_the_lot_for_what_was_filled(make) -> None:
-    account = make(liquidity={"BTC": Decimal("0.2")})
-    lot_id = account.ask_open("BTC", "long", "50")
-
-    account.run(30)
-
-    lot = account.lot(lot_id)
-    assert (lot.status, near(lot.quantity)) == ("open", Decimal("0.2"))
-    entry = account.orders(lot_id)[0]
-    assert (entry.status, near(entry.filledQuantity), near(entry.quantity)) == ("cancelled", Decimal("0.2"), Decimal("0.5"))
-    # Nothing is bought on top: the lot is what the market gave of it.
-    assert account.sent("place_order") == 1
-    assert account.held() == {"BTC": Decimal("0.2")}
-
-
 def test_a_closing_filled_in_part_goes_on_until_nothing_is_held(account: Harness) -> None:
     lot_id = account.opened("BTC", "long", "50")
     account.paper.liquidity = {"BTC": Decimal("0.2")}
@@ -74,6 +59,21 @@ def test_a_stop_filled_piece_by_piece_takes_each_off_its_lot(account: Harness) -
     assert account.resting() == []
     assert account.held() == {}
     assert account.codes("anomaly") == []
+
+
+def test_an_entry_filled_in_part_opens_the_lot_for_what_was_filled(make) -> None:
+    account = make(liquidity={"BTC": Decimal("0.2")})
+    lot_id = account.ask_open("BTC", "long", "50")
+
+    account.run(30)
+
+    lot = account.lot(lot_id)
+    assert (lot.status, near(lot.quantity)) == ("open", Decimal("0.2"))
+    entry = account.orders(lot_id)[0]
+    assert (entry.status, near(entry.filledQuantity), near(entry.quantity)) == ("cancelled", Decimal("0.2"), Decimal("0.5"))
+    # Nothing is bought on top: the lot is what the market gave of it.
+    assert account.sent("place_order") == 1
+    assert account.held() == {"BTC": Decimal("0.2")}
 
 
 def test_an_order_read_again_with_nothing_new_filled_takes_nothing_more_off_its_lot(account: Harness) -> None:

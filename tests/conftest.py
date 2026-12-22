@@ -8,6 +8,11 @@ from harness import Harness
 
 
 @pytest.fixture
+def account(make) -> Harness:
+    return make()
+
+
+@pytest.fixture
 def make(tmp_path) -> Iterator[Callable[..., Harness]]:
     """Builds the account a test drives, with the options it needs."""
     made: list[Harness] = []
@@ -19,8 +24,3 @@ def make(tmp_path) -> Iterator[Callable[..., Harness]]:
     yield build
     for harness in made:
         harness.factory.dispose()
-
-
-@pytest.fixture
-def account(make) -> Harness:
-    return make()

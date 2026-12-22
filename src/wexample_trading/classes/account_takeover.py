@@ -10,7 +10,9 @@ from uuid_utils.compat import uuid7
 from wexample_helpers.classes.base_class import BaseClass
 from wexample_helpers.classes.field import public_field
 from wexample_helpers.decorator.base_class import base_class
-from wexample_remote_market_broker.classes.abstract_fill_reader import AbstractFillReader
+from wexample_remote_market_broker.classes.abstract_fill_reader import (
+    AbstractFillReader,
+)
 from wexample_remote_market_broker.enums.position_mode import PositionMode
 
 from wexample_trading.classes.abstract_lot_store import AbstractLotStore
@@ -21,7 +23,12 @@ from wexample_trading.entity.order import Order
 from wexample_trading.enums.order_intent_status import OrderIntentStatus
 from wexample_trading.enums.order_journal_status import OrderJournalStatus
 from wexample_trading.enums.order_purpose import OrderPurpose
-from wexample_trading.helper.lots import books_of, differing_books, held_of, match_resting
+from wexample_trading.helper.lots import (
+    books_of,
+    differing_books,
+    held_of,
+    match_resting,
+)
 
 
 @base_class
@@ -48,7 +55,6 @@ class AccountTakeover(BaseClass):
 
     # How far back the account's fills are kept as history, in seconds.
     FILLS_BACK: ClassVar[float] = 86400.0
-
     account: str = public_field(description="The account taken over, as the application names it.")
     broker: Any = public_field(description="The account at its broker: read, never acted on.")
     clock: Callable[[], datetime] = public_field(factory=lambda: (lambda: datetime.now(UTC)), description="What time it is.")
@@ -57,51 +63,6 @@ class AccountTakeover(BaseClass):
     position_mode: PositionMode = public_field(default=PositionMode.NET, description="How the account holds positions at its broker.")
     sessions: Callable[[], Any] = public_field(description="What opens a session on the database the journal and the lots are in.")
     settings: EngineSettings = public_field(factory=EngineSettings, description="What counts as nothing.")
-
-    def plan(self) -> dict[str, Any]:
-        """What taking the account over would do: the orders it would take as resting
-        for a lot, those resting for none, the prices asked that nothing rests
-        at, what the broker holds that the books do not say, and how many
-        intents wait."""
-        journal = OrderJournal(account=self.account)
-        with self.sessions() as session:
-            lots = self.lots.find_working(session, self.account)
-            known = {order.clientOrderId for order in journal.live_orders(session)}
-            pending = len(journal.pending_intents(session))
-        resting = [order for order in self.broker.read_open_orders() if order.client_order_id not in known]
-        positions = self.broker.read_positions()
-        matched, strays, bare = match_resting(lots, resting, self.settings.dust)
-        return {
-            "matched": matched,
-            "strays": strays,
-            "bare": bare,
-            "beyond": differing_books(held_of(positions, self.position_mode), books_of(lots, self.position_mode), self.settings.dust),
-            "prices": {position.symbol: position.mark_price or position.entry_price for position in positions},
-            "pending": pending,
-        }
-
-    def taken(self) -> bool:
-        """Whether the journal already knows the account: an order or a fill of it is
-        there. One it knows is not taken over again."""
-        journal = OrderJournal(account=self.account)
-        with self.sessions() as session:
-            return journal.knows_account(session)
-
-    def end_stale(self, asked_before: datetime) -> int:
-        """What was asked before that moment — before the account was the engine's —
-        and never answered, ended: how many. Asked of whatever ran the account
-        then, it is not the engine's to act on, however long after."""
-        at = self.clock().astimezone(UTC).replace(tzinfo=None)
-        before = asked_before.astimezone(UTC).replace(tzinfo=None) if asked_before.tzinfo is not None else asked_before
-        journal = OrderJournal(account=self.account)
-        with self.sessions() as session:
-            stale = [intent for intent in journal.pending_intents(session) if intent.dateCreated < before]
-            for intent in stale:
-                intent.status = OrderIntentStatus.SUPERSEDED.value
-                intent.reason = "Asked before the engine held the account."
-                intent.dateClosed = at
-            session.commit()
-        return len(stale)
 
     def apply(self, asked_before: datetime | None = None) -> dict[str, Any]:
         """The account taken over: what `plan()` said, written; and what was asked
@@ -173,3 +134,48 @@ class AccountTakeover(BaseClass):
         for order in plan["strays"]:
             self.logger.warning("An order rests at the broker for no lot open, left as it is: %s %s %s at %s", order.symbol, order.type.value, order.quantity, order.trigger_price)
         return plan
+
+    def end_stale(self, asked_before: datetime) -> int:
+        """What was asked before that moment — before the account was the engine's —
+        and never answered, ended: how many. Asked of whatever ran the account
+        then, it is not the engine's to act on, however long after."""
+        at = self.clock().astimezone(UTC).replace(tzinfo=None)
+        before = asked_before.astimezone(UTC).replace(tzinfo=None) if asked_before.tzinfo is not None else asked_before
+        journal = OrderJournal(account=self.account)
+        with self.sessions() as session:
+            stale = [intent for intent in journal.pending_intents(session) if intent.dateCreated < before]
+            for intent in stale:
+                intent.status = OrderIntentStatus.SUPERSEDED.value
+                intent.reason = "Asked before the engine held the account."
+                intent.dateClosed = at
+            session.commit()
+        return len(stale)
+
+    def plan(self) -> dict[str, Any]:
+        """What taking the account over would do: the orders it would take as resting
+        for a lot, those resting for none, the prices asked that nothing rests
+        at, what the broker holds that the books do not say, and how many
+        intents wait."""
+        journal = OrderJournal(account=self.account)
+        with self.sessions() as session:
+            lots = self.lots.find_working(session, self.account)
+            known = {order.clientOrderId for order in journal.live_orders(session)}
+            pending = len(journal.pending_intents(session))
+        resting = [order for order in self.broker.read_open_orders() if order.client_order_id not in known]
+        positions = self.broker.read_positions()
+        matched, strays, bare = match_resting(lots, resting, self.settings.dust)
+        return {
+            "matched": matched,
+            "strays": strays,
+            "bare": bare,
+            "beyond": differing_books(held_of(positions, self.position_mode), books_of(lots, self.position_mode), self.settings.dust),
+            "prices": {position.symbol: position.mark_price or position.entry_price for position in positions},
+            "pending": pending,
+        }
+
+    def taken(self) -> bool:
+        """Whether the journal already knows the account: an order or a fill of it is
+        there. One it knows is not taken over again."""
+        journal = OrderJournal(account=self.account)
+        with self.sessions() as session:
+            return journal.knows_account(session)

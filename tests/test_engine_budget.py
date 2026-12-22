@@ -10,6 +10,25 @@ from wexample_remote_market_broker import RefusalKind
 from wexample_trading.classes.engine_settings import EngineSettings
 
 
+def test_a_broker_that_does_not_answer_is_asked_less_and_less_often(account: Harness) -> None:
+    lot_id = account.opened("BTC", "long", "50", stop="95")
+    calls = len(account.broker.calls)
+    account.broker.fail("read_positions", times=10_000)
+    account.broker.fail("read_order", times=10_000)
+
+    account.run(600)
+
+    # Ten minutes at a step a second: a few dozen readings, not six hundred.
+    assert len(account.broker.calls) - calls < 40
+    assert account.codes("failure") == ["broker_silent"]
+    assert account.lot(lot_id).status == "open"
+
+    account.broker.faults.clear()
+    account.run(70)
+
+    assert "broker_silent" in account.codes("recovery")
+
+
 def test_a_refusal_saying_the_account_sent_too_much_loses_nothing(account: Harness) -> None:
     account.broker.refuse("place_order", "Too many cumulative requests sent.", RefusalKind.RATE_LIMITED)
     first, second = account.ask_open("BTC", "long", "50"), account.ask_open("ETH", "long", "40")
@@ -27,6 +46,15 @@ def test_a_refusal_saying_the_account_sent_too_much_loses_nothing(account: Harne
     assert (account.lot(first).status, account.lot(second).status) == ("open", "open")
     assert (near(account.lot(first).quantity), near(account.lot(second).quantity)) == (Decimal("0.5"), Decimal("4"))
     assert [intent.status for intent in account.intents(first) + account.intents(second)] == ["done", "done"]
+
+
+def test_a_silent_broker_holds_back_nothing_once_it_answers_again(account: Harness) -> None:
+    account.broker.fail("read_price", times=3)
+    lot_id = account.ask_open("BTC", "long", "50")
+
+    account.run(60)
+
+    assert (account.lot(lot_id).status, account.sent("place_order")) == ("open", 1)
 
 
 def test_its_allowance_spent_the_account_sends_one_action_at_a_time_what_closes_first(make) -> None:
@@ -88,31 +116,3 @@ def test_under_its_reserve_a_resting_price_is_moved_only_once_it_is_far_off(make
     account.ask_rest(lot_id, stop="95.6")
     account.run(5)
     assert account.sent("modify_order") == 2
-
-
-def test_a_broker_that_does_not_answer_is_asked_less_and_less_often(account: Harness) -> None:
-    lot_id = account.opened("BTC", "long", "50", stop="95")
-    calls = len(account.broker.calls)
-    account.broker.fail("read_positions", times=10_000)
-    account.broker.fail("read_order", times=10_000)
-
-    account.run(600)
-
-    # Ten minutes at a step a second: a few dozen readings, not six hundred.
-    assert len(account.broker.calls) - calls < 40
-    assert account.codes("failure") == ["broker_silent"]
-    assert account.lot(lot_id).status == "open"
-
-    account.broker.faults.clear()
-    account.run(70)
-
-    assert "broker_silent" in account.codes("recovery")
-
-
-def test_a_silent_broker_holds_back_nothing_once_it_answers_again(account: Harness) -> None:
-    account.broker.fail("read_price", times=3)
-    lot_id = account.ask_open("BTC", "long", "50")
-
-    account.run(60)
-
-    assert (account.lot(lot_id).status, account.sent("place_order")) == ("open", 1)
