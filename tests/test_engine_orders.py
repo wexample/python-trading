@@ -186,3 +186,32 @@ def test_what_the_broker_cannot_do_is_refused_before_anything_is_sent(account: H
     assert (account.lot(unknown).status, account.lot(unknown).error) == ("failed", "DOGE is not one of the broker's markets.")
     assert [intent.status for intent in account.intents(lent) + account.intents(unknown)] == ["refused", "refused"]
     assert account.sent("place_order") == 0
+
+
+def test_a_closing_refused_is_not_sent_again_at_each_asking(account: Harness) -> None:
+    # xyz:MU, 22/12/2026: a lot worth a little under ten dollars, its closing refused, asked again at each of the
+    # runner's looks — four to six orders a minute, each refused.
+    lot_id = account.opened("BTC", "long", "50")
+    placed = account.sent("place_order")
+    account.broker.refuse("place_order", "Order must have minimum value of $10.", times=10_000)
+
+    for second in range(600):
+        # A decider asking it closed whenever it is open again, as the runner does.
+        if second % 15 == 0 and account.lot(lot_id).status == "open":
+            account.ask_close(lot_id)
+        account.step(1)
+
+    # Sent again later and later — eleven seconds, twenty-two, forty-four… —, never at the asking's pace.
+    assert account.sent("place_order") - placed <= 7
+    lot = account.lot(lot_id)
+    assert lot.status in ("open", "closing") and lot.error == "Order must have minimum value of $10."
+    assert account.held() == {"BTC": Decimal("0.5")}
+
+    # It goes through once the broker takes it: closed.
+    account.broker.faults.clear()
+    account.run(900)
+    if account.lot(lot_id).status == "open":
+        account.ask_close(lot_id)
+        account.run(5)
+    assert account.lot(lot_id).status == "closed"
+

@@ -287,8 +287,10 @@ class AccountEngine(BaseClass):
                     if wanted is not None and not purposes.get(purpose):
                         steps.append((RESTING, Decimal(0), f"rest:{lot.id}:{purpose}", lambda lot=lot, purpose=purpose: self._rest(lot.id, purpose, now)))
 
-        # A step no longer needed is forgotten: asked again one day, it is a first time.
-        needed = {key for _, _, key, _ in steps}
+        # A step no longer needed is forgotten: asked again one day, it is a first time. A lot's closing is
+        # remembered as long as the lot is there: refused, the lot is open again until whoever decides asks it
+        # again — at each look, a minute's runner four times a minute —, and it would be sent at that pace.
+        needed = {key for _, _, key, _ in steps} | {f"exit:{lot.id}" for lot in lots}
         for key in [key for key in self._tries if key not in needed]:
             del self._tries[key]
         for _, _, key, run in sorted(steps, key=lambda step: (step[0], -step[1], step[2])):
