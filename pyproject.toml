@@ -4,7 +4,7 @@ build-backend = "pdm.backend"
 
 [project]
 name = "wexample-trading"
-version = "2.0.0"
+version = "2.1.0"
 authors = [{name = "weeger", email = "contact@wexample.com"}]
 requires-python = ">=3.10"
 classifiers = ["Programming Language :: Python :: 3", "License :: OSI Approved :: MIT License", "Operating System :: OS Independent"]
@@ -14,7 +14,7 @@ dependencies = [
     "uuid-utils>=0.11",
     "wexample-helpers>=20.14.0",
     "wexample-orm>=2.2.0",
-    "wexample-remote-market-broker>=1.4.0",
+    "wexample-remote-market-broker>=1.5.0",
 ]
 
 [project.readme]
