@@ -106,29 +106,6 @@ def test_a_stop_the_broker_drops_by_itself_is_said_and_rested_again_only_once_it
     assert account.sent("place_order") == placed + 1
 
 
-def test_two_stops_set_off_for_more_than_the_account_holds_leave_the_books_as_the_broker_holds(account: Harness) -> None:
-    # A long beside two shorts: the account holds their sum, half a coin short — each short alone reduces it,
-    # the two together ask more than it holds.
-    long = account.opened("BTC", "long", "30")
-    first = account.opened("BTC", "short", "40", stop="105")
-    second = account.opened("BTC", "short", "40", stop="105")
-    assert account.held() == {"BTC": Decimal("-0.5")}
-    assert account.resting() == [("stop_market", Decimal("0.4"), Decimal("105")), ("stop_market", Decimal("0.4"), Decimal("105"))]
-
-    # Both set off at once: the broker fills the first whole, the second for what is left to reduce, no more.
-    account.source.prices["BTC"] = Decimal("106")
-    account.run(120)
-
-    assert account.held() == {}
-    assert (account.lot(first).status, near(account.lot(first).quantity)) == ("closed", Decimal("0"))
-    assert (account.lot(second).status, near(account.lot(second).quantity)) == ("open", Decimal("0.3"))
-    assert (account.lot(long).status, near(account.lot(long).quantity)) == ("open", Decimal("0.3"))
-    # The books say what the broker holds: nothing to tell, nothing held back.
-    assert account.codes("anomaly") == []
-    assert account.engine.books_in_doubt() == set()
-    assert sorted(near(order.filledQuantity) for order in account.orders(purpose="stop")) == [Decimal("0.1"), Decimal("0.4")]
-
-
 def test_an_order_already_gone_at_the_broker_is_asked_off_once(account: Harness) -> None:
     # 20/12/2026: 40 404 cancels in a night, one a second, of an order the broker no longer held.
     lot_id = account.opened("BTC", "long", "50", stop="95")
@@ -193,3 +170,26 @@ def test_told_of_it_the_engine_reads_the_order_at_its_next_step(account: Harness
 
     assert (account.lot(lot_id).status, near(account.lot(lot_id).exit_price)) == ("closed", Decimal("111"))
     assert account.sent("read_positions") == read
+
+
+def test_two_stops_set_off_for_more_than_the_account_holds_leave_the_books_as_the_broker_holds(account: Harness) -> None:
+    # A long beside two shorts: the account holds their sum, half a coin short — each short alone reduces it,
+    # the two together ask more than it holds.
+    long = account.opened("BTC", "long", "30")
+    first = account.opened("BTC", "short", "40", stop="105")
+    second = account.opened("BTC", "short", "40", stop="105")
+    assert account.held() == {"BTC": Decimal("-0.5")}
+    assert account.resting() == [("stop_market", Decimal("0.4"), Decimal("105")), ("stop_market", Decimal("0.4"), Decimal("105"))]
+
+    # Both set off at once: the broker fills the first whole, the second for what is left to reduce, no more.
+    account.source.prices["BTC"] = Decimal("106")
+    account.run(120)
+
+    assert account.held() == {}
+    assert (account.lot(first).status, near(account.lot(first).quantity)) == ("closed", Decimal("0"))
+    assert (account.lot(second).status, near(account.lot(second).quantity)) == ("open", Decimal("0.3"))
+    assert (account.lot(long).status, near(account.lot(long).quantity)) == ("open", Decimal("0.3"))
+    # The books say what the broker holds: nothing to tell, nothing held back.
+    assert account.codes("anomaly") == []
+    assert account.engine.books_in_doubt() == set()
+    assert sorted(near(order.filledQuantity) for order in account.orders(purpose="stop")) == [Decimal("0.1"), Decimal("0.4")]

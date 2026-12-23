@@ -24,6 +24,22 @@ def test_a_closing_asked_before_the_lot_is_open_waits_for_it(account: Harness) -
     assert [intent.status for intent in account.intents(lot_id)] == ["done", "done"]
 
 
+def test_a_doubt_is_looked_into_less_and_less_often_not_each_time_the_account_is_watched(account: Harness) -> None:
+    account.opened("BTC", "long", "50", stop="95")
+    state = account.paper.ledger.load("default")
+    state.positions.clear()
+    account.paper.ledger.save("default", state)
+    fills, orders = account.sent("read_fills"), account.sent("read_order")
+
+    account.run(600)
+
+    # Ten minutes watched every three seconds: its fills and its resting order read again a dozen times, not two hundred.
+    assert account.sent("read_positions") > 150
+    assert 5 < account.sent("read_fills") - fills < 20
+    assert account.sent("read_order") - orders < 20
+    assert account.codes("anomaly") == ["position_mismatch"]
+
+
 def test_a_fill_is_counted_once_however_often_it_is_read(account: Harness) -> None:
     account.opened("BTC", "long", "50")
     account.by_hand("BTC", FillSide.BUY, "0.2")
@@ -179,22 +195,6 @@ def test_what_nothing_explains_is_told_and_nothing_more_is_opened_on_that_market
     assert account.intents(there)[0].status == "refused"
     assert account.lot(elsewhere).status == "open"
     assert account.orders(lot_id, purpose="exit") != []
-
-
-def test_a_doubt_is_looked_into_less_and_less_often_not_each_time_the_account_is_watched(account: Harness) -> None:
-    account.opened("BTC", "long", "50", stop="95")
-    state = account.paper.ledger.load("default")
-    state.positions.clear()
-    account.paper.ledger.save("default", state)
-    fills, orders = account.sent("read_fills"), account.sent("read_order")
-
-    account.run(600)
-
-    # Ten minutes watched every three seconds: its fills and its resting order read again a dozen times, not two hundred.
-    assert account.sent("read_positions") > 150
-    assert 5 < account.sent("read_fills") - fills < 20
-    assert account.sent("read_order") - orders < 20
-    assert account.codes("anomaly") == ["position_mismatch"]
 
 
 def test_what_the_owner_trades_by_hand_is_held_beyond_the_lots_not_a_mismatch(account: Harness) -> None:

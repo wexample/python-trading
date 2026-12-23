@@ -45,39 +45,6 @@ def test_a_reading_the_account_has_no_share_left_for_stops_the_pass_and_is_no_si
     assert account.lot(lot_id).status == "closed"
 
 
-def test_with_no_reading_to_spare_the_account_is_not_looked_over_and_what_is_asked_is_still_done(account: Harness) -> None:
-    lot_id = account.opened("BTC", "long", "50", stop="95")
-    entering = account.ask_open("ETH", "long", "40")
-    account.broker.spare = False
-    watched, audited = account.sent("read_positions"), account.sent("read_open_orders")
-
-    account.ask_close(lot_id)
-    account.run(120)
-
-    # What the account may still read is kept for what it has to do: opening, taking off, closing.
-    assert (account.sent("read_positions"), account.sent("read_open_orders")) == (watched, audited)
-    assert (account.lot(entering).status, account.lot(lot_id).status) == ("open", "closed")
-    assert account.resting() == []
-
-    # Readings to spare again: looked over as before.
-    account.broker.spare = True
-    account.run(120)
-    assert account.sent("read_positions") > watched
-
-
-def test_what_is_asked_is_done_before_the_account_is_looked_over(account: Harness) -> None:
-    lot_id = account.opened("BTC", "long", "50")
-    account.opened("ETH", "long", "40")
-    account.run(10)
-    account.ask_close(lot_id)
-    account.broker.calls.clear()
-
-    account.step(5)
-
-    assert account.lot(lot_id).status == "closed"
-    assert account.broker.calls.index("place_order") < account.broker.calls.index("read_positions")
-
-
 def test_a_refusal_saying_the_account_sent_too_much_loses_nothing(account: Harness) -> None:
     account.broker.refuse("place_order", "Too many cumulative requests sent.", RefusalKind.RATE_LIMITED)
     first, second = account.ask_open("BTC", "long", "50"), account.ask_open("ETH", "long", "40")
@@ -165,3 +132,36 @@ def test_under_its_reserve_a_resting_price_is_moved_only_once_it_is_far_off(make
     account.ask_rest(lot_id, stop="95.6")
     account.run(5)
     assert account.sent("modify_order") == 2
+
+
+def test_what_is_asked_is_done_before_the_account_is_looked_over(account: Harness) -> None:
+    lot_id = account.opened("BTC", "long", "50")
+    account.opened("ETH", "long", "40")
+    account.run(10)
+    account.ask_close(lot_id)
+    account.broker.calls.clear()
+
+    account.step(5)
+
+    assert account.lot(lot_id).status == "closed"
+    assert account.broker.calls.index("place_order") < account.broker.calls.index("read_positions")
+
+
+def test_with_no_reading_to_spare_the_account_is_not_looked_over_and_what_is_asked_is_still_done(account: Harness) -> None:
+    lot_id = account.opened("BTC", "long", "50", stop="95")
+    entering = account.ask_open("ETH", "long", "40")
+    account.broker.spare = False
+    watched, audited = account.sent("read_positions"), account.sent("read_open_orders")
+
+    account.ask_close(lot_id)
+    account.run(120)
+
+    # What the account may still read is kept for what it has to do: opening, taking off, closing.
+    assert (account.sent("read_positions"), account.sent("read_open_orders")) == (watched, audited)
+    assert (account.lot(entering).status, account.lot(lot_id).status) == ("open", "closed")
+    assert account.resting() == []
+
+    # Readings to spare again: looked over as before.
+    account.broker.spare = True
+    account.run(120)
+    assert account.sent("read_positions") > watched

@@ -202,6 +202,13 @@ class AccountEngine(BaseClass):
     def _price_of(value: Any) -> Decimal | None:
         return None if value is None or value == "" else Decimal(str(value))
 
+    def books_in_doubt(self) -> set[str]:
+        """The markets — the sides of them, on an account holding both — the broker
+        holds otherwise than the books say, for longer than a fill takes to
+        show: nothing more is opened there."""
+        prefix = f"{SIGNAL_POSITION_MISMATCH}:"
+        return {told[len(prefix):] for told in self._told if told.startswith(prefix)}
+
     def hint(self, client_order_id: str | None = None) -> None:
         """Something happened at the broker — its stream said so —: that order, or
         every resting one, is read back at the next step. A hint carries nothing
@@ -211,13 +218,6 @@ class AccountEngine(BaseClass):
             self._watched_at = None
         else:
             self._hints.add(client_order_id)
-
-    def books_in_doubt(self) -> set[str]:
-        """The markets — the sides of them, on an account holding both — the broker
-        holds otherwise than the books say, for longer than a fill takes to
-        show: nothing more is opened there."""
-        prefix = f"{SIGNAL_POSITION_MISMATCH}:"
-        return {told[len(prefix):] for told in self._told if told.startswith(prefix)}
 
     def is_paced(self) -> bool:
         return self._budget.paced(self.clock().timestamp())
@@ -510,6 +510,21 @@ class AccountEngine(BaseClass):
             reduces(lot.is_long(), quantity, net, self.settings.dust), now,
         )
         return True
+
+    # What was sent
+    def _look_over(self, now: datetime) -> None:
+        """The account looked over, each when it is time to: what the broker holds
+        against the books, every order resting there against the journal.
+        Readings that can wait: none is asked while the broker keeps what the
+        account may still read for those that cannot."""
+        stamp = now.timestamp()
+        with self.sessions() as session:
+            rests = any(order.status == OrderJournalStatus.OPEN.value for order in self._journal.live_orders(session))
+            holds = bool(self.lots.find_working(session, self.account))
+        if (holds or self._mismatches) and (self._watched_at is None or stamp - self._watched_at >= self.settings.watch_every) and self._spares_reading():
+            self._watch(now)
+        if rests and (self._audited_at is None or stamp - self._audited_at >= self.settings.audit_every) and self._spares_reading():
+            self._audit(now)
 
     # The broker
     def _market(self, symbol: str, stamp: float) -> ListedMarket | None:
@@ -848,21 +863,6 @@ class AccountEngine(BaseClass):
             self._apply(session, self._journal.find_order(session, order_id), held, now)
             session.commit()
 
-    # What was sent
-    def _look_over(self, now: datetime) -> None:
-        """The account looked over, each when it is time to: what the broker holds
-        against the books, every order resting there against the journal.
-        Readings that can wait: none is asked while the broker keeps what the
-        account may still read for those that cannot."""
-        stamp = now.timestamp()
-        with self.sessions() as session:
-            rests = any(order.status == OrderJournalStatus.OPEN.value for order in self._journal.live_orders(session))
-            holds = bool(self.lots.find_working(session, self.account))
-        if (holds or self._mismatches) and (self._watched_at is None or stamp - self._watched_at >= self.settings.watch_every) and self._spares_reading():
-            self._watch(now)
-        if rests and (self._audited_at is None or stamp - self._audited_at >= self.settings.audit_every) and self._spares_reading():
-            self._audit(now)
-
     def _settle(self, now: datetime) -> None:
         """What became of the orders whose fate is not known, and of those something
         was said of: each read back at the broker, before anything is done."""
@@ -938,6 +938,14 @@ class AccountEngine(BaseClass):
         if self.reporter is not None:
             self.reporter.recovery(self.remote_key, code, fingerprint=fingerprint)
 
+    def _to_examine(self, book: str, difference: tuple[Decimal, Decimal], stamp: float) -> bool:
+        """Whether a book that differs is looked into now: it was not yet, or not as
+        it differs now, or long enough ago — twice as long each time."""
+        known = self._examined.get(book)
+        if known is None or known[0] != difference:
+            return True
+        return stamp - known[1] >= min(self.settings.audit_every, self.settings.watch_every * 2 ** (known[2] - 1))
+
     def _tried(self, key: str, stamp: float) -> None:
         """A step sent an action: the same one is not tried again before a while,
         twice as long each time — whatever it is, nothing is asked of a broker
@@ -951,14 +959,6 @@ class AccountEngine(BaseClass):
         each asking is one action of the account's allowance."""
         count = max(1, self._tries.get(key, (0, 0.0))[0])
         self._tries[key] = (count, stamp + min(self.settings.rest_retry_most, self.settings.rest_retry * 2 ** (count - 1)))
-
-    def _to_examine(self, book: str, difference: tuple[Decimal, Decimal], stamp: float) -> bool:
-        """Whether a book that differs is looked into now: it was not yet, or not as
-        it differs now, or long enough ago — twice as long each time."""
-        known = self._examined.get(book)
-        if known is None or known[0] != difference:
-            return True
-        return stamp - known[1] >= min(self.settings.audit_every, self.settings.watch_every * 2 ** (known[2] - 1))
 
     def _watch(self, now: datetime) -> None:
         """What the broker holds read against the books. Where they differ, an order
