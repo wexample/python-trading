@@ -126,17 +126,30 @@ def test_a_price_no_longer_asked_is_taken_off(account: Harness) -> None:
     assert (near(lot.resting_stop), lot.resting_target, lot.resting_error) == (Decimal("95"), None, None)
 
 
-def test_a_price_the_broker_refuses_to_rest_is_said_and_none_is_sent_again(account: Harness) -> None:
+def test_a_price_the_broker_refuses_to_rest_is_said_and_asked_again_later_less_and_less_often(account: Harness) -> None:
     lot_id = account.opened("BTC", "long", "50")
     placed = account.sent("place_order")
 
-    # A stop above the price: set off already.
-    account.ask_rest(lot_id, stop="101")
+    # A stop above the price: set off already. Its target is none of that: it rests.
+    account.ask_rest(lot_id, stop="101", target="120")
     account.run(120)
 
     lot = account.lot(lot_id)
-    assert (lot.resting_error, lot.resting_stop, lot.status) == ("Invalid TP/SL price.", None, "open")
-    assert account.sent("place_order") == placed + 1
+    assert (lot.resting_error, lot.resting_stop, near(lot.resting_target), lot.status) == ("Invalid TP/SL price.", None, Decimal("120"), "open")
+    assert account.resting() == [("take_profit_market", Decimal("0.5"), Decimal("120"))]
+    assert account.sent("place_order") == placed + 2
+
+    # Asked again a quarter of an hour on, then half an hour after that: three askings in an hour, not one a step.
+    account.run(3600, every=30)
+    assert account.sent("place_order") == placed + 4
+
+    # The price gone over it, the stop is one the broker takes: at its next turn it rests, and nothing is said any more.
+    account.source.prices["BTC"] = Decimal("103")
+    account.run(3600, every=30)
+
+    lot = account.lot(lot_id)
+    assert (lot.resting_error, near(lot.resting_stop), near(lot.resting_target)) == (None, Decimal("101"), Decimal("120"))
+    assert account.sent("place_order") == placed + 5
 
 
 def test_a_resting_price_is_moved_in_one_action_once_it_is_far_enough(account: Harness) -> None:

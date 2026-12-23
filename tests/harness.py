@@ -147,7 +147,7 @@ class SqlLotStore(AbstractLotStore):
         if abs(net) > Decimal("1e-9"):
             session.add(LotRow(account=account, symbol=symbol, side="long" if net > 0 else "short", status="open", manual=True, quantity=abs(net), entry_price=price, date_opened=at))
 
-    def rest_refused(self, session: Any, lot_id: str, reason: str) -> None:
+    def rest_refused(self, session: Any, lot_id: str, reason: str | None) -> None:
         self._row(session, lot_id).resting_error = reason
 
     def resting(self, session: Any, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:

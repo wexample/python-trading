@@ -72,8 +72,10 @@ class AbstractLotStore:
         none on one holding their sum."""
 
     @abstract_method
-    def rest_refused(self, session: Session, lot_id: str, reason: str) -> None:
-        """The broker refused to rest its prices: why — the engine sends none again."""
+    def rest_refused(self, session: Session, lot_id: str, reason: str | None) -> None:
+        """Why what it asks does not all rest at its broker — refused, or dropped once
+        resting —, in the broker's words: the engine asks again later. None once
+        all it asks rests."""
 
     @abstract_method
     def resting(self, session: Session, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:

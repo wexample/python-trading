@@ -87,22 +87,23 @@ def test_another_account_s_intents_and_lots_are_none_of_its_business(account: Ha
     assert account.sent("place_order") == 0
 
 
-def test_the_books_and_the_broker_agreeing_again_the_account_opens_again(account: Harness) -> None:
+def test_the_books_and_the_broker_agreeing_again_the_market_opens_again(account: Harness) -> None:
     account.opened("BTC", "long", "50")
     state = account.paper.ledger.load("default")
     kept = dict(state.positions)
     state.positions.clear()
     account.paper.ledger.save("default", state)
     account.run(45)
-    assert account.engine.is_closing_only()
+    assert account.engine.books_in_doubt() == {"BTC"}
 
     state = account.paper.ledger.load("default")
     state.positions.update(kept)
     account.paper.ledger.save("default", state)
-    lot_id = account.ask_open("ETH", "long", "40")
+    account.run(5)
+    lot_id = account.ask_open("BTC", "long", "40")
     account.run(5)
 
-    assert not account.engine.is_closing_only()
+    assert account.engine.books_in_doubt() == set()
     assert "position_mismatch" in account.codes("recovery")
     assert account.lot(lot_id).status == "open"
 
@@ -147,7 +148,7 @@ def test_what_is_held_by_hand_is_closed_from_here_as_any_lot(account: Harness) -
     assert account.held() == {"BTC": Decimal("0.5")}
 
 
-def test_what_nothing_explains_is_told_and_nothing_more_is_opened(account: Harness) -> None:
+def test_what_nothing_explains_is_told_and_nothing_more_is_opened_on_that_market(account: Harness) -> None:
     lot_id = account.opened("BTC", "long", "50")
 
     # The books say half a coin; the broker holds none, and no fill says why.
@@ -161,19 +162,39 @@ def test_what_nothing_explains_is_told_and_nothing_more_is_opened(account: Harne
     account.run(20)
 
     assert account.codes("anomaly") == ["position_mismatch"]
-    assert account.engine.is_closing_only()
+    assert account.engine.books_in_doubt() == {"BTC"}
     told = account.signals[-1]
     assert (told.fingerprint, told.context["held"], told.context["account"]) == ("BTC", "0", ACCOUNT)
     # Nothing was corrected: the lot is as it was.
     assert (account.lot(lot_id).status, near(account.lot(lot_id).quantity)) == ("open", Decimal("0.5"))
 
-    # An opening waits; a closing still goes.
-    waiting = account.ask_open("ETH", "long", "40")
+    # An opening there is refused, and says why; another market opens as ever; a closing still goes.
+    there = account.ask_open("BTC", "long", "40")
+    elsewhere = account.ask_open("ETH", "long", "40")
     account.ask_close(lot_id)
     account.run(5)
 
-    assert account.lot(waiting).status == "requested"
+    assert account.lot(there).status == "failed"
+    assert "held otherwise at the broker" in account.lot(there).error
+    assert account.intents(there)[0].status == "refused"
+    assert account.lot(elsewhere).status == "open"
     assert account.orders(lot_id, purpose="exit") != []
+
+
+def test_a_doubt_is_looked_into_less_and_less_often_not_each_time_the_account_is_watched(account: Harness) -> None:
+    account.opened("BTC", "long", "50", stop="95")
+    state = account.paper.ledger.load("default")
+    state.positions.clear()
+    account.paper.ledger.save("default", state)
+    fills, orders = account.sent("read_fills"), account.sent("read_order")
+
+    account.run(600)
+
+    # Ten minutes watched every three seconds: its fills and its resting order read again a dozen times, not two hundred.
+    assert account.sent("read_positions") > 150
+    assert 5 < account.sent("read_fills") - fills < 20
+    assert account.sent("read_order") - orders < 20
+    assert account.codes("anomaly") == ["position_mismatch"]
 
 
 def test_what_the_owner_trades_by_hand_is_held_beyond_the_lots_not_a_mismatch(account: Harness) -> None:
@@ -184,7 +205,7 @@ def test_what_the_owner_trades_by_hand_is_held_beyond_the_lots_not_a_mismatch(ac
     account.run(120)
 
     assert account.codes("anomaly") == []
-    assert not account.engine.is_closing_only()
+    assert account.engine.books_in_doubt() == set()
     by_hand = {row.symbol: (row.side, near(row.quantity)) for row in account.lots(manual=True, status="open")}
     assert by_hand == {"BTC": ("long", Decimal("0.2")), "ETH": ("short", Decimal("3"))}
     # The lot is untouched: what was bought by hand is none of its business.

@@ -24,6 +24,9 @@ from wexample_remote_market_broker.classes.abstract_leverage_gateway import (
 from wexample_remote_market_broker.classes.abstract_market_list_reader import (
     AbstractMarketListReader,
 )
+from wexample_remote_market_broker.classes.abstract_reading_budget import (
+    AbstractReadingBudget,
+)
 from wexample_remote_market_broker.classes.order_request import OrderRequest
 from wexample_remote_market_broker.enums.fill_side import FillSide
 from wexample_remote_market_broker.enums.market_kind import MarketKind
@@ -35,6 +38,9 @@ from wexample_remote_market_broker.enums.refusal_kind import RefusalKind
 from wexample_remote_market_broker.exception.broker_exception import BrokerException
 from wexample_remote_market_broker.exception.broker_refusal_exception import (
     BrokerRefusalException,
+)
+from wexample_remote_market_broker.exception.broker_throttled_exception import (
+    BrokerThrottledException,
 )
 
 from wexample_trading.classes.abstract_lot_store import AbstractLotStore
@@ -68,6 +74,7 @@ from wexample_trading.enums.order_intent_status import OrderIntentStatus
 from wexample_trading.enums.order_journal_status import OrderJournalStatus
 from wexample_trading.enums.order_purpose import OrderPurpose
 from wexample_trading.exception.broker_silent_exception import BrokerSilentException
+from wexample_trading.exception.readings_spent_exception import ReadingsSpentException
 from wexample_trading.helper.lots import (
     average_price,
     book_of,
@@ -124,8 +131,20 @@ class AccountEngine(BaseClass):
     What the broker holds is read there, never supposed: a resting order's fill
     is found by reading the order back, on a hint (`hint()`) or because the
     account no longer holds what the books say. A broker holding something
-    else for longer than a fill takes to show is told, and the account opens
-    nothing more until they agree — closing still. Nothing is corrected.
+    else on a market for longer than a fill takes to show is told, and nothing
+    more is opened on that market until its books agree — the others go on,
+    and what closes goes on everywhere. Nothing is corrected.
+
+    What it has to do comes before what it checks. A step first reads what
+    became of what was sent, then acts, and only then looks the account over
+    — what is held, what rests —, and that only while its broker has readings
+    to spare (`AbstractReadingBudget`): looking a doubt over again and again
+    never keeps a lot from being closed. A reading the account has no share
+    left for stops the pass, no more: it goes on at the next step.
+
+    A price the broker will not rest is no reason never to ask again: it is
+    said on its lot, the other price of the lot rests all the same, and it is
+    asked again later, less and less often.
 
     It runs on one thread: `step()` and `hint()` are called one after the
     other, never together. Time is `clock`."""
@@ -143,6 +162,9 @@ class AccountEngine(BaseClass):
     settings: EngineSettings = public_field(factory=EngineSettings, description="Its pacing.")
     _audited_at: float | None = private_field(default=None, description="When the broker's resting orders were last read against the journal.")
     _budget: ActionBudget = private_field(default=None, description="What it may still send.")
+    _examined: dict[str, tuple[tuple[Decimal, Decimal], float, int]] = private_field(
+        factory=dict, description="The books looked into for differing: what they differed by then, when, and how many times in a row."
+    )
     _fills_due: bool = private_field(default=False, description="Whether something was filled since the fills were last read.")
     _hints: set[str] = private_field(factory=set, description="The orders something happened to, by the name the engine gave them.")
     _journal: OrderJournal = private_field(default=None, description="The account's journal.")
@@ -190,17 +212,21 @@ class AccountEngine(BaseClass):
         else:
             self._hints.add(client_order_id)
 
-    def is_closing_only(self) -> bool:
-        """Whether the account opens nothing more: the broker holds something else than the books."""
-        return SIGNAL_POSITION_MISMATCH in {told.split(":", 1)[0] for told in self._told}
+    def books_in_doubt(self) -> set[str]:
+        """The markets — the sides of them, on an account holding both — the broker
+        holds otherwise than the books say, for longer than a fill takes to
+        show: nothing more is opened there."""
+        prefix = f"{SIGNAL_POSITION_MISMATCH}:"
+        return {told[len(prefix):] for told in self._told if told.startswith(prefix)}
 
     def is_paced(self) -> bool:
         return self._budget.paced(self.clock().timestamp())
 
     def step(self) -> None:
         """One look at what is asked, what was sent and what is held, and what brings
-        them together. Safe to call as often as wanted: with nothing to do, it
-        reads the database and sends nothing."""
+        them together — what became of what was sent first, then what is to be
+        done, and only then the account looked over. Safe to call as often as
+        wanted: with nothing to do, it reads the database and sends nothing."""
         now = self.clock()
         stamp = now.timestamp()
         self._review_intents(now)
@@ -214,8 +240,10 @@ class AccountEngine(BaseClass):
             self._act(now)
             if self._fills_due:
                 self._read_fills(now)
-        except BrokerSilentException:
-            # Told where it happened. What was done before it is written; the rest at a later step.
+            self._look_over(now)
+        except (BrokerSilentException, ReadingsSpentException):
+            # Told where it happened, where there is something to tell. What was done before it is written;
+            # the rest at a later step.
             pass
         self._review_intents(now)
 
@@ -271,7 +299,7 @@ class AccountEngine(BaseClass):
                     off = abs(wanted - Decimal(trigger)) / Decimal(trigger)
                     # Asking more than its lot holds — its other price filled in part —, it would reduce a lot beside it.
                     resized = abs(left - lot.quantity) > self.settings.dust
-                    if lot.resting_error is None and (off >= least or resized):
+                    if off >= least or resized:
                         steps.append((MOVING, Decimal(1) if resized else off, f"move:{order_id}", lambda order_id=order_id: self._move(order_id, now)))
 
         for lot in lots:
@@ -282,15 +310,20 @@ class AccountEngine(BaseClass):
             elif lot.status is LotStatus.REQUESTED:
                 if lot.id in opening and not purposes.get(OrderPurpose.ENTRY.value) and not lot.manual:
                     steps.append((OPENING, Decimal(0), f"entry:{lot.id}", lambda lot=lot: self._enter(lot.id, asked[lot.id], now)))
-            elif not lot.manual and lot.resting_error is None and lot.quantity:
+            elif not lot.manual and lot.quantity:
                 for purpose, wanted in ((OrderPurpose.STOP.value, lot.stop_price), (OrderPurpose.TARGET.value, lot.target_price)):
                     if wanted is not None and not purposes.get(purpose):
                         steps.append((RESTING, Decimal(0), f"rest:{lot.id}:{purpose}", lambda lot=lot, purpose=purpose: self._rest(lot.id, purpose, now)))
 
         # A step no longer needed is forgotten: asked again one day, it is a first time. A lot's closing is
         # remembered as long as the lot is there: refused, the lot is open again until whoever decides asks it
-        # again — at each look, a minute's runner four times a minute —, and it would be sent at that pace.
-        needed = {key for _, _, key, _ in steps} | {f"exit:{lot.id}" for lot in lots}
+        # again — at each look, a minute's runner four times a minute —, and it would be sent at that pace. So
+        # are its prices: one the broker refused, or dropped once resting, is asked again when its turn comes.
+        needed = (
+            {key for _, _, key, _ in steps}
+            | {f"exit:{lot.id}" for lot in lots}
+            | {f"rest:{lot.id}:{purpose}" for lot in lots for purpose in RESTING_PURPOSES}
+        )
         for key in [key for key in self._tries if key not in needed]:
             del self._tries[key]
         for _, _, key, run in sorted(steps, key=lambda step: (step[0], -step[1], step[2])):
@@ -364,8 +397,9 @@ class AccountEngine(BaseClass):
             self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
         if order.purpose in RESTING_PURPOSES and lot is not None:
             if not held.is_open() and held.filled_quantity == 0 and order.reason not in (REASON_TAKEN_OFF, REASON_REPLACED):
-                # The broker dropped it by itself: not sent again.
+                # The broker dropped it by itself: said on its lot, and rested again later if still asked.
                 self.lots.rest_refused(session, lot.id, held.reason or "Taken off by the broker.")
+                self._wait_refused(f"rest:{lot.id}:{order.purpose}", now.timestamp())
             self._write_resting(session, lot.id)
 
     def _audit(self, now: datetime) -> None:
@@ -406,8 +440,8 @@ class AccountEngine(BaseClass):
             lots = self.lots.find_working(session, self.account)
         if lot is None or lot.status is not LotStatus.REQUESTED:
             return True
-        if self.is_closing_only():
-            return True
+        if self._book(lot.symbol, lot.side) in self.books_in_doubt():
+            return self._refuse_entry(lot_id, f"{lot.symbol} is held otherwise at the broker than the books say: nothing more is opened there until they agree.", now)
         if (naive(now) - asked_at).total_seconds() > self.settings.open_max_age:
             return self._refuse_entry(lot_id, "Asked too long ago: the market it was decided on is gone.", now)
         long = lot.is_long()
@@ -497,7 +531,7 @@ class AccountEngine(BaseClass):
                 return True
             lot = self.lots.find(session, self.account, order.subject)
             purpose, side, order_type = order.purpose, FillSide(order.side), OrderType(order.type)
-        if lot is None or lot.status is not LotStatus.OPEN or lot.resting_error is not None or not lot.quantity:
+        if lot is None or lot.status is not LotStatus.OPEN or not lot.quantity:
             return True
         wanted = lot.stop_price if purpose == OrderPurpose.STOP.value else lot.target_price
         if wanted is None:
@@ -518,12 +552,16 @@ class AccountEngine(BaseClass):
     def _reach(self, call: Callable[[], T]) -> T:
         """A call to the broker. A refusal is an answer, and goes on to whoever asked.
         No answer stops the pass and pauses the engine: asked again in a loop, a
-        broker out of reach is only kept out of reach."""
+        broker out of reach is only kept out of reach. A reading the account
+        has no share left for stops the pass and nothing else: the broker was
+        not asked, and says nothing by it."""
         try:
             result = call()
         except BrokerRefusalException:
             self._answered()
             raise
+        except BrokerThrottledException as spent:
+            raise ReadingsSpentException(message=str(spent)) from spent
         except BrokerException as silence:
             stamp = self.clock().timestamp()
             self._silent_pause = min(60.0, self._silent_pause * 2) if self._silent_pause else self.settings.unreachable_pause
@@ -641,7 +679,9 @@ class AccountEngine(BaseClass):
     def _refused(self, order_id: UUID, refusal: BrokerRefusalException, now: datetime) -> None:
         """The broker said no: the order is not there. Asked too much, it is asked
         again at its turn; the order it was to replace gone, that one is read
-        back; anything else is said on its lot, and not asked again."""
+        back; anything else is said on its lot — an opening or a closing given
+        up until whoever decides asks again, a price to rest asked again later,
+        less and less often."""
         at = naive(now)
         reason = str(refusal)
         with self.sessions() as session:
@@ -661,6 +701,7 @@ class AccountEngine(BaseClass):
                     self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
                 else:
                     self.lots.rest_refused(session, order.subject, reason)
+                    self._wait_refused(f"rest:{order.subject}:{order.purpose}" if replaced_id is None else f"move:{replaced_id}", now.timestamp())
             session.commit()
         self.logger.warning("Order %s refused: %s", order_id.hex, reason)
         if refusal.kind is RefusalKind.RATE_LIMITED:
@@ -680,7 +721,7 @@ class AccountEngine(BaseClass):
             lot = self.lots.find(session, self.account, lot_id)
             lots = self.lots.find_working(session, self.account)
             resting = any(order.purpose == purpose and order.status in LIVE_ORDER_STATUSES for order in self._journal.orders_of(session, lot_id))
-        if lot is None or lot.status is not LotStatus.OPEN or lot.resting_error is not None or resting or not lot.quantity:
+        if lot is None or lot.status is not LotStatus.OPEN or resting or not lot.quantity:
             return True
         wanted = lot.stop_price if purpose == OrderPurpose.STOP.value else lot.target_price
         net = self._nets(lots).get(self._book(lot.symbol, lot.side), Decimal(0))
@@ -808,23 +849,34 @@ class AccountEngine(BaseClass):
             session.commit()
 
     # What was sent
-    def _settle(self, now: datetime) -> None:
-        """What became of the orders that may still be at the broker: those whose
-        fate is not known, each time; those something was said of; then, when it
-        is time, what the broker holds against the books, and every order
-        resting there against the journal."""
+    def _look_over(self, now: datetime) -> None:
+        """The account looked over, each when it is time to: what the broker holds
+        against the books, every order resting there against the journal.
+        Readings that can wait: none is asked while the broker keeps what the
+        account may still read for those that cannot."""
         stamp = now.timestamp()
         with self.sessions() as session:
-            live = [(order.id, order.status, order.clientOrderId) for order in self._journal.live_orders(session)]
+            rests = any(order.status == OrderJournalStatus.OPEN.value for order in self._journal.live_orders(session))
             holds = bool(self.lots.find_working(session, self.account))
-        hinted, self._hints = self._hints, set()
-        for order_id, status, client_order_id in live:
-            if status == OrderJournalStatus.SENT.value or client_order_id in hinted:
-                self._read_order(order_id, now)
-        if (holds or self._mismatches) and (self._watched_at is None or stamp - self._watched_at >= self.settings.watch_every):
+        if (holds or self._mismatches) and (self._watched_at is None or stamp - self._watched_at >= self.settings.watch_every) and self._spares_reading():
             self._watch(now)
-        if any(status == OrderJournalStatus.OPEN.value for _, status, _ in live) and (self._audited_at is None or stamp - self._audited_at >= self.settings.audit_every):
+        if rests and (self._audited_at is None or stamp - self._audited_at >= self.settings.audit_every) and self._spares_reading():
             self._audit(now)
+
+    def _settle(self, now: datetime) -> None:
+        """What became of the orders whose fate is not known, and of those something
+        was said of: each read back at the broker, before anything is done."""
+        with self.sessions() as session:
+            live = [(order.id, order.status, order.clientOrderId) for order in self._journal.live_orders(session)]
+        # One naming no order still there is forgotten; the others, once read — a pass stopped midway loses none.
+        self._hints &= {client_order_id for _, _, client_order_id in live}
+        for order_id, status, client_order_id in live:
+            if status == OrderJournalStatus.SENT.value or client_order_id in self._hints:
+                self._read_order(order_id, now)
+                self._hints.discard(client_order_id)
+
+    def _spares_reading(self) -> bool:
+        return not isinstance(self.broker, AbstractReadingBudget) or self.broker.can_spare_reading()
 
     def _take_off(self, order_id: UUID, now: datetime) -> bool:
         """A resting order taken off. Whatever the broker answers, how the order
@@ -893,23 +945,47 @@ class AccountEngine(BaseClass):
         count = self._tries.get(key, (0, 0.0))[0] + 1
         self._tries[key] = (count, stamp + min(LONGEST_WAIT, self.settings.pace * 2 ** (count - 1)))
 
+    def _wait_refused(self, key: str, stamp: float) -> None:
+        """A step its broker said no to: tried again, but no sooner than `rest_retry`,
+        twice as long each time. A broker says no for a reason that lasts, and
+        each asking is one action of the account's allowance."""
+        count = max(1, self._tries.get(key, (0, 0.0))[0])
+        self._tries[key] = (count, stamp + min(self.settings.rest_retry_most, self.settings.rest_retry * 2 ** (count - 1)))
+
+    def _to_examine(self, book: str, difference: tuple[Decimal, Decimal], stamp: float) -> bool:
+        """Whether a book that differs is looked into now: it was not yet, or not as
+        it differs now, or long enough ago — twice as long each time."""
+        known = self._examined.get(book)
+        if known is None or known[0] != difference:
+            return True
+        return stamp - known[1] >= min(self.settings.audit_every, self.settings.watch_every * 2 ** (known[2] - 1))
+
     def _watch(self, now: datetime) -> None:
         """What the broker holds read against the books. Where they differ, an order
         resting there was filled, or the account's owner traded by hand: the
-        resting orders of those markets are read back, then the fills. What
-        still differs past `mismatch_grace` is told, and nothing more is opened."""
+        resting orders of those markets are read back, then the fills — when
+        the difference shows or changes, then twice as long after each time,
+        up to `audit_every`: what nothing explains is not explained by asking
+        again. What still differs past `mismatch_grace` is told, and nothing
+        more is opened on that market until its books agree."""
         stamp = now.timestamp()
         self._watched_at = stamp
         held = held_of(self._reach(self.broker.read_positions), self.position_mode)
         differing = self._differing(held)
-        if differing:
-            symbols = {book.split("|")[0] for book in differing}
+        due = {book for book, difference in differing.items() if self._to_examine(book, difference, stamp)}
+        if due:
+            symbols = {book.split("|")[0] for book in due}
             with self.sessions() as session:
                 resting = [order.id for order in self._journal.live_orders(session) if order.symbol in symbols]
             for order_id in resting:
                 self._read_order(order_id, now)
             self._read_fills(now)
             differing = self._differing(held)
+            for book in due & differing.keys():
+                known = self._examined.get(book)
+                self._examined[book] = (differing[book], stamp, known[2] + 1 if known is not None and known[0] == differing[book] else 1)
+        for book in [book for book in self._examined if book not in differing]:
+            del self._examined[book]
         for book in list(self._mismatches):
             if book not in differing:
                 del self._mismatches[book]
@@ -919,7 +995,7 @@ class AccountEngine(BaseClass):
             if stamp - since >= self.settings.mismatch_grace:
                 self._tell_anomaly(
                     SIGNAL_POSITION_MISMATCH,
-                    f"{self.account} holds {at_broker} of {book} at its broker where its lots say {said}: nothing more is opened until they agree.",
+                    f"{self.account} holds {at_broker} of {book} at its broker where its lots say {said}: nothing more is opened there until they agree.",
                     book,
                     {"held": str(at_broker), "said": str(said)},
                 )
@@ -931,3 +1007,10 @@ class AccountEngine(BaseClass):
             if order.purpose in resting and order.status == OrderJournalStatus.OPEN.value:
                 resting[order.purpose] = Decimal(order.triggerPrice)
         self.lots.resting(session, lot_id, resting[OrderPurpose.STOP.value], resting[OrderPurpose.TARGET.value])
+        lot = self.lots.find(session, self.account, lot_id)
+        if lot is None or lot.resting_error is None:
+            return
+        asked = [(resting[purpose], wanted) for purpose, wanted in ((OrderPurpose.STOP.value, lot.stop_price), (OrderPurpose.TARGET.value, lot.target_price)) if wanted is not None]
+        if all(at is not None and abs(wanted - at) / at < self.settings.rest_move_tight for at, wanted in asked):
+            # All it asks rests, where it asks: what was said of a refusal no longer holds.
+            self.lots.rest_refused(session, lot_id, None)

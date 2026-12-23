@@ -28,7 +28,7 @@ class Lot(BaseClass):
     manual: bool = public_field(default=False, description="Held beyond the application's lots, by hand at the broker.")
     notional: Decimal = public_field(default=Decimal(0), converter=decimal_amount, description="What it is to be worth at its opening, in the account's currency.")
     quantity: Decimal | None = public_field(default=None, converter=optional_amount, description="How much it holds; none before it is open.")
-    resting_error: str | None = public_field(default=None, description="Why the broker refused to rest its prices: none is sent again.")
+    resting_error: str | None = public_field(default=None, description="Why what it asks does not all rest at its broker, in the broker's words: asked again later, less and less often.")
     side: PositionSide = public_field(description="Which way it bets.")
     status: LotStatus = public_field(description="Where it stands.")
     stop_price: Decimal | None = public_field(default=None, converter=optional_amount, description="The stop it is to close at at the broker.")
