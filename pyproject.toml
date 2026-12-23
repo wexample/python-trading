@@ -14,7 +14,7 @@ dependencies = [
     "uuid-utils>=0.11",
     "wexample-helpers>=20.14.0",
     "wexample-orm>=2.2.0",
-    "wexample-remote-market-broker>=1.3.1",
+    "wexample-remote-market-broker>=1.3.0",
 ]
 
 [project.readme]
