@@ -30,6 +30,7 @@ class EngineAccounts(BaseClass):
         return EngineHold.NONE if hold is None else EngineHold(hold)
 
     def is_held(self, session: Session, account: str) -> bool:
-        """Whether an engine is the one acting on that account: what whoever decides
-        asks before writing an intent rather than acting as before."""
+        """Whether an engine acts on that account: what whoever decides asks before
+        writing an intent — of an account no engine holds, nothing is asked:
+        nobody would do it."""
         return self.hold_of(session, account) is EngineHold.HOLDING
