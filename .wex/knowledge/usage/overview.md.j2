@@ -82,7 +82,7 @@ else:
     takeover.end_stale(held_since)
 ```
 
-`apply()` writes in the journal the orders resting at the broker for the lots open, each under the name it already has there — an order named by its sender, only reducing, waiting for a trigger, on the lot's market, closing its side, for what it holds, the nearest the price the lot asks —; keeps the account's recent fills as counted already; writes what the broker holds beyond the lots as held by hand; and ends as superseded what was asked before `asked_before` — before the account was the engine's — and never answered. It sends nothing: an order resting for no lot is told and left.
+`apply()` writes in the journal the orders resting at the broker for the lots open, each under the name it already has there — an order named by its sender, only reducing, waiting for a trigger, on the lot's market, closing its side, for what it holds, the nearest the price the lot asks —; keeps the account's recent fills as counted already; writes what the broker holds beyond the lots as held by hand; and ends as superseded what was asked before `asked_before` — before the account was the engine's — and never answered. A lot asked then and never opened — asked of whatever ran the account before, no intent of the engine's naming it — is said failed: nothing else would open it, and left as asked it would count as held for ever. It sends nothing: an order resting for no lot is told and left.
 
 The engine started next finds its resting orders and rests none again; a price asked that nothing rested at, it rests.
 

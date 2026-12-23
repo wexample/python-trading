@@ -20,6 +20,8 @@ from wexample_trading.classes.engine_settings import EngineSettings
 from wexample_trading.classes.order_journal import OrderJournal
 from wexample_trading.entity.fill import Fill
 from wexample_trading.entity.order import Order
+from wexample_trading.enums.lot_status import LotStatus
+from wexample_trading.enums.order_intent_action import OrderIntentAction
 from wexample_trading.enums.order_intent_status import OrderIntentStatus
 from wexample_trading.enums.order_journal_status import OrderJournalStatus
 from wexample_trading.enums.order_purpose import OrderPurpose
@@ -29,6 +31,10 @@ from wexample_trading.helper.lots import (
     held_of,
     match_resting,
 )
+
+
+# Why what was asked of whatever ran an account before is ended, or failed.
+REASON_ASKED_BEFORE = "Asked before the engine held the account."
 
 
 @base_class
@@ -47,6 +53,8 @@ class AccountTakeover(BaseClass):
       the books say what the broker holds from the first step on.
     - What was asked before the account was the engine's and not answered is
       ended: an engine acts on nothing decided before it was given the account.
+      A lot asked then and never opened is said failed: nothing else will
+      open it, and left as asked it would count as held for ever.
 
     `plan()` reads and writes nothing: what taking the account over would do,
     to look at as long before as wanted. `apply()` does it, once, with no engine
@@ -75,6 +83,10 @@ class AccountTakeover(BaseClass):
             self.end_stale(asked_before)
         journal = OrderJournal(account=self.account)
         with self.sessions() as session:
+            opening = {intent.subject for intent in journal.pending_intents(session) if intent.action == OrderIntentAction.OPEN.value}
+            for lot in self.lots.find_working(session, self.account):
+                if lot.status is LotStatus.REQUESTED and lot.id not in opening:
+                    self.lots.failed(session, lot.id, REASON_ASKED_BEFORE)
             resting: dict[str, dict[str, Decimal | None]] = {}
             adopted: dict[str, Any] = {}
             for lot, purpose, order in plan["matched"]:
@@ -146,7 +158,7 @@ class AccountTakeover(BaseClass):
             stale = [intent for intent in journal.pending_intents(session) if intent.dateCreated < before]
             for intent in stale:
                 intent.status = OrderIntentStatus.SUPERSEDED.value
-                intent.reason = "Asked before the engine held the account."
+                intent.reason = REASON_ASKED_BEFORE
                 intent.dateClosed = at
             session.commit()
         return len(stale)
