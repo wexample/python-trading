@@ -15,6 +15,29 @@ def takeover(account: Harness) -> AccountTakeover:
     return AccountTakeover(account=ACCOUNT, broker=account.broker, lots=SqlLotStore(), sessions=account.factory.create_session, clock=account.clock)
 
 
+def test_a_lot_asked_of_whatever_ran_the_account_before_and_never_opened_is_said_failed(account: Harness) -> None:
+    from harness import LotRow
+
+    kept = account.left_by_another("ETH", "long", "4")
+    with account.factory.create_session() as session:
+        # Asked on the lot itself, as an account was asked before it had an engine: no intent says it.
+        asked = LotRow(account=ACCOUNT, symbol="BTC", side="long", status="requested", notional=Decimal("50"))
+        session.add(asked)
+        session.commit()
+        lot_id = asked.id.hex
+    # Asked of the engine, a moment before it starts: that one is its own to open.
+    own = account.ask_open("BTC", "long", "30")
+
+    takeover(account).apply()
+    account.restart()
+    account.run(10)
+
+    lot = account.lot(lot_id)
+    assert (lot.status, lot.error) == ("failed", "Asked before the engine held the account.")
+    assert (account.lot(own).status, account.lot(kept).status) == ("open", "open")
+    assert account.held() == {"BTC": Decimal("0.3"), "ETH": Decimal("4")}
+
+
 def test_an_engine_started_on_an_account_taken_over_sends_nothing_that_was_sent(account: Harness) -> None:
     rested = account.left_by_another("BTC", "long", "0.5", stop="95", target="120")
     other = account.left_by_another("xyz:GOLD", "short", "2", stop="52", target="40")
@@ -132,26 +155,3 @@ def test_what_was_asked_before_the_account_was_the_engine_s_is_acted_on_by_no_on
     # Started again later, it ends nothing that was asked since.
     account.ask_close(lot_id)
     assert taking.end_stale(given) == 0
-
-
-def test_a_lot_asked_of_whatever_ran_the_account_before_and_never_opened_is_said_failed(account: Harness) -> None:
-    from harness import LotRow
-
-    kept = account.left_by_another("ETH", "long", "4")
-    with account.factory.create_session() as session:
-        # Asked on the lot itself, as an account was asked before it had an engine: no intent says it.
-        asked = LotRow(account=ACCOUNT, symbol="BTC", side="long", status="requested", notional=Decimal("50"))
-        session.add(asked)
-        session.commit()
-        lot_id = asked.id.hex
-    # Asked of the engine, a moment before it starts: that one is its own to open.
-    own = account.ask_open("BTC", "long", "30")
-
-    takeover(account).apply()
-    account.restart()
-    account.run(10)
-
-    lot = account.lot(lot_id)
-    assert (lot.status, lot.error) == ("failed", "Asked before the engine held the account.")
-    assert (account.lot(own).status, account.lot(kept).status) == ("open", "open")
-    assert account.held() == {"BTC": Decimal("0.3"), "ETH": Decimal("4")}

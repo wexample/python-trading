@@ -32,7 +32,6 @@ from wexample_trading.helper.lots import (
     match_resting,
 )
 
-
 # Why what was asked of whatever ran an account before is ended, or failed.
 REASON_ASKED_BEFORE = "Asked before the engine held the account."
 
