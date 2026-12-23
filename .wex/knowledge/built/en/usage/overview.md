@@ -95,15 +95,19 @@ A simulated account taken over has nothing at any broker to be read: `PaperBroke
 ## What a step does
 
 1. **What is asked.** Each intent waiting is looked at against its lot: ended when the lot already says how it ended, taken up otherwise.
-2. **What was sent.** Each order whose fate is not known (`sent`) is read back at the broker by the name the engine gave it. Every few seconds what the account holds is read against the books; every minute, every order resting there against the journal.
+2. **What was sent.** Each order whose fate is not known (`sent`), and each one something was said of (`hint()`), is read back at the broker by the name the engine gave it.
 3. **What is to be done.** What the lots need of the broker, in the order that matters: what closes, what opens, what is to take off, what is to rest, what is to move.
+4. **The account looked over.** Every few seconds what the account holds is read against the books; every minute, every order resting there against the journal. Readings that can wait: none is asked while the broker keeps what the account may still read for those that cannot (`AbstractReadingBudget.can_spare_reading()`).
+
+What it has to do comes before what it checks: a doubt looked over again and again never keeps a lot from being closed. What the look finds — a stop filled at the broker — is acted on at the next step, a second later. A reading the account has no share left for (`BrokerThrottledException`) stops the pass, no more: nothing was asked of the broker, nothing is told, and the pass goes on at the next step.
 
 An order is written in the journal before it is sent, under a name of its own (`clientOrderId`, its id). No other is sent for the same purpose while it is `sent`. An answer lost leaves it so: found at the broker, it is written as the broker holds it; not found, it is `lost` only once what sent it has expired there (`EngineSettings.action_expiry`, then `lost_grace`).
 
 ## What it never does
 
 - **Send in a loop.** A step that sent an action is not tried again before a while, twice as long each time, whatever it was. A broker that does not answer is asked less and less often.
-- **Correct a position.** A broker holding something else than the books for longer than a fill takes to show (`mismatch_grace`) is told — `position_mismatch` —, and the account opens nothing more until they agree again. It still closes.
+- **Give a price up for good.** A stop or a target the broker refuses to rest, or drops once resting, is said on its lot (`rest_refused`) and asked again later — after `rest_retry`, twice as long each time, a day at most: each asking is one action of the account's allowance. The lot's other price rests all the same, and what is said of the refusal is taken back once all the lot asks rests.
+- **Correct a position.** A broker holding something else than the books on a market for longer than a fill takes to show (`mismatch_grace`) is told — `position_mismatch` —, and nothing more is opened on that market (`books_in_doubt()`) until its books agree again: an opening asked there is refused, saying why. The other markets go on, and what closes goes on everywhere. What the doubt is looked into for — the market's resting orders, the account's fills — is read when it shows or changes, then less and less often.
 - **Guess.** A fill of an order of the journal is that order's. A fill of no order of ours is the owner's, by hand: `manual_moved` says what the account holds beyond the lots moved by. Nothing is taken as traded by hand while an order's fate is not known.
 
 ## Pacing
