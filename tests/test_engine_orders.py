@@ -195,6 +195,22 @@ def test_a_size_is_rounded_up_to_the_market_s_step_and_kept_over_its_smallest_or
     assert near(account.lot(small).quantity) == Decimal("0.105")
 
 
+def test_an_order_sent_too_late_to_be_taken_is_sent_again_at_its_turn(account: Harness) -> None:
+    from wexample_remote_market_broker import RefusalKind
+
+    account.broker.refuse("place_order", "Action already expired", kind=RefusalKind.EXPIRED)
+    lot_id = account.ask_open("BTC", "long", "50")
+
+    account.step()
+
+    # Not looked at by the broker: the lot is still asked, nothing given up.
+    assert account.lot(lot_id).status == "requested" and account.lot(lot_id).error is None
+    assert [order.status for order in account.orders(lot_id)] == ["refused"]
+    account.run(account.settings.pace)
+    assert account.lot(lot_id).status == "open"
+    assert [order.status for order in account.orders(lot_id)] == ["refused", "filled"]
+
+
 def test_an_order_the_broker_refuses_is_said_on_its_lot_and_not_sent_again(account: Harness) -> None:
     account.broker.refuse("place_order", "Insufficient margin to place order.")
     lot_id = account.ask_open("BTC", "long", "50")
@@ -217,18 +233,6 @@ def test_the_prices_asked_rest_at_the_broker_only_ever_reducing(account: Harness
     assert all(order.reduceOnly and order.status == "open" for order in account.orders(lot_id) if order.purpose in ("stop", "target"))
 
 
-def test_what_the_broker_cannot_do_is_refused_before_anything_is_sent(account: Harness, make) -> None:
-    lent = account.ask_open("BTC", "long", "50", leverage=25)
-    unknown = account.ask_open("DOGE", "long", "50")
-
-    account.step()
-
-    assert (account.lot(lent).status, account.lot(lent).error) == ("failed", "hyperliquid_paper lends 20× at most.")
-    assert (account.lot(unknown).status, account.lot(unknown).error) == ("failed", "DOGE is not one of the broker's markets.")
-    assert [intent.status for intent in account.intents(lent) + account.intents(unknown)] == ["refused", "refused"]
-    assert account.sent("place_order") == 0
-
-
 
 def test_twenty_entries_asked_at_once_are_all_taken_however_long_each_takes_to_send(account: Harness, monkeypatch) -> None:
     # Friday 25/12/2026, 20:00: thirteen entries asked in the same second, each read and sent in turn, a second and
@@ -249,17 +253,13 @@ def test_twenty_entries_asked_at_once_are_all_taken_however_long_each_takes_to_s
     assert {order.status for order in account.orders(purpose="entry")} == {"filled"}
 
 
-def test_an_order_sent_too_late_to_be_taken_is_sent_again_at_its_turn(account: Harness) -> None:
-    from wexample_remote_market_broker import RefusalKind
-
-    account.broker.refuse("place_order", "Action already expired", kind=RefusalKind.EXPIRED)
-    lot_id = account.ask_open("BTC", "long", "50")
+def test_what_the_broker_cannot_do_is_refused_before_anything_is_sent(account: Harness, make) -> None:
+    lent = account.ask_open("BTC", "long", "50", leverage=25)
+    unknown = account.ask_open("DOGE", "long", "50")
 
     account.step()
 
-    # Not looked at by the broker: the lot is still asked, nothing given up.
-    assert account.lot(lot_id).status == "requested" and account.lot(lot_id).error is None
-    assert [order.status for order in account.orders(lot_id)] == ["refused"]
-    account.run(account.settings.pace)
-    assert account.lot(lot_id).status == "open"
-    assert [order.status for order in account.orders(lot_id)] == ["refused", "filled"]
+    assert (account.lot(lent).status, account.lot(lent).error) == ("failed", "hyperliquid_paper lends 20× at most.")
+    assert (account.lot(unknown).status, account.lot(unknown).error) == ("failed", "DOGE is not one of the broker's markets.")
+    assert [intent.status for intent in account.intents(lent) + account.intents(unknown)] == ["refused", "refused"]
+    assert account.sent("place_order") == 0
