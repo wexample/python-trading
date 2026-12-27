@@ -692,11 +692,12 @@ class AccountEngine(BaseClass):
         return True
 
     def _refused(self, order_id: UUID, refusal: BrokerRefusalException, now: datetime) -> None:
-        """The broker said no: the order is not there. Asked too much, it is asked
-        again at its turn; the order it was to replace gone, that one is read
-        back; anything else is said on its lot — an opening or a closing given
-        up until whoever decides asks again, a price to rest asked again later,
-        less and less often."""
+        """The broker said no: the order is not there. Asked too much, or sent too
+        late to be taken, it is asked again at its turn — no sooner than its step
+        allows, an opening no older than `open_max_age`; the order it was to
+        replace gone, that one is read back; anything else is said on its lot —
+        an opening or a closing given up until whoever decides asks again, a
+        price to rest asked again later, less and less often."""
         at = naive(now)
         reason = str(refusal)
         with self.sessions() as session:
@@ -806,9 +807,14 @@ class AccountEngine(BaseClass):
         """An order written in the journal, then sent, then what the broker answers
         written. The order of those three is the whole point: an answer lost
         leaves an order written `sent`, read back at the broker before anything
-        else is sent for its lot."""
+        else is sent for its lot.
+
+        Its expiry counts from the moment it is sent, not from the step's start:
+        a step sending many — the entries a bar opens all at once, each read and
+        sent in turn — would otherwise send its last ones already expired."""
         order_id = uuid7()
-        expires = now + timedelta(seconds=self.settings.action_expiry)
+        sent_at = max(now, self.clock())
+        expires = sent_at + timedelta(seconds=self.settings.action_expiry)
         position_side = lot.side if self.position_mode is PositionMode.HEDGE else None
         action = {OrderPurpose.ENTRY: OrderIntentAction.OPEN, OrderPurpose.EXIT: OrderIntentAction.CLOSE}.get(purpose)
         with self.sessions() as session:
@@ -837,7 +843,7 @@ class AccountEngine(BaseClass):
                 status=OrderJournalStatus.SENT.value,
                 filledQuantity=Decimal(0),
                 fees=Decimal(0),
-                dateCreated=naive(now),
+                dateCreated=naive(sent_at),
                 dateExpires=naive(expires),
             ))
             replaced_name = None if replaced is None else replaced.clientOrderId

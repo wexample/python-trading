@@ -228,3 +228,38 @@ def test_what_the_broker_cannot_do_is_refused_before_anything_is_sent(account: H
     assert [intent.status for intent in account.intents(lent) + account.intents(unknown)] == ["refused", "refused"]
     assert account.sent("place_order") == 0
 
+
+
+def test_twenty_entries_asked_at_once_are_all_taken_however_long_each_takes_to_send(account: Harness, monkeypatch) -> None:
+    # Friday 25/12/2026, 20:00: thirteen entries asked in the same second, each read and sent in turn, a second and
+    # a half each — the last four sent past an expiry counted from the step's start, refused « Action already expired ».
+    reading = type(account.broker).read_price
+
+    def slow(broker, symbol):
+        account.clock.pass_seconds(2)
+        return reading(broker, symbol)
+
+    monkeypatch.setattr(type(account.broker), "read_price", slow)
+    lots = [account.ask_open(("BTC", "ETH", "xyz:GOLD")[at % 3], ("long", "short")[at % 2], "20") for at in range(20)]
+
+    account.step()
+
+    # Forty seconds to send them all, each one sent with the whole of its expiry still before it.
+    assert [account.lot(lot_id).status for lot_id in lots] == ["open"] * 20
+    assert {order.status for order in account.orders(purpose="entry")} == {"filled"}
+
+
+def test_an_order_sent_too_late_to_be_taken_is_sent_again_at_its_turn(account: Harness) -> None:
+    from wexample_remote_market_broker import RefusalKind
+
+    account.broker.refuse("place_order", "Action already expired", kind=RefusalKind.EXPIRED)
+    lot_id = account.ask_open("BTC", "long", "50")
+
+    account.step()
+
+    # Not looked at by the broker: the lot is still asked, nothing given up.
+    assert account.lot(lot_id).status == "requested" and account.lot(lot_id).error is None
+    assert [order.status for order in account.orders(lot_id)] == ["refused"]
+    account.run(account.settings.pace)
+    assert account.lot(lot_id).status == "open"
+    assert [order.status for order in account.orders(lot_id)] == ["refused", "filled"]
