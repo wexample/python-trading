@@ -1,6 +1,6 @@
 # trading
 
-Version: 2.2.0
+Version: 2.2.1
 
 ## Table of Contents
 
