@@ -80,3 +80,10 @@ class AbstractLotStore:
     @abstract_method
     def resting(self, session: Session, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
         """What rests at the broker for it now: its stop's price and its target's, none where none rests."""
+
+    @abstract_method
+    def settled(self, session: Session, lot_id: str, price: Decimal, at: datetime) -> None:
+        """Closed by its broker, which settled the whole market — a share that splits,
+        a contract that ends —, by no order of ours: at `price`, the average of
+        all that was closed of it, and at `at`, when the market was settled.
+        What was said of prices that did not rest for it no longer holds."""

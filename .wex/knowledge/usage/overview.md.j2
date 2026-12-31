@@ -25,7 +25,7 @@ The engine alone changes a lot once it is asked, ends the intents (`done`, `refu
 
 The package knows no lot table: an application keeps its lots as it likes, and gives the engine an `AbstractLotStore` over them. Each of its methods is handed the engine's own session and commits nothing: what the engine writes of a lot is committed with what it writes of the order that made it.
 
-`find()` and `find_working()` read lots as `Lot` — a symbol, a side, a status (`LotStatus`), a size in the account's currency, a quantity once open, the prices asked. The rest is what the engine says happened: `entered`, `failed`, `closing`, `exited`, `close_refused`, `levels`, `resting`, `rest_refused`, `fees`, `manual_moved`.
+`find()` and `find_working()` read lots as `Lot` — a symbol, a side, a status (`LotStatus`), a size in the account's currency, a quantity once open, the prices asked. The rest is what the engine says happened: `entered`, `failed`, `closing`, `exited`, `close_refused`, `settled`, `levels`, `resting`, `rest_refused`, `fees`, `manual_moved`.
 
 A `Lot` with `manual` set is what the account holds beyond the application's lots, by its owner's hand at the broker: counted in what the account holds, closed as any other, never opened nor rested by the engine.
 
@@ -90,6 +90,8 @@ The engine started next finds its resting orders and rests none again; a price a
 
 A `PaperBroker` (`wexample-remote-market-broker`) given an `OrmPaperLedger` keeps its account in `trading_paper_ledger`: started again, it holds what it held, each resting order under the name the engine gave it — which is what lets the engine find them.
 
+No broker settles a simulated account: whoever knows that a market splits has it done there (`PaperBroker.settle_market()`), and the engine finds it as it would at the broker.
+
 A simulated account taken over has nothing at any broker to be read: `PaperBroker.seed()` makes one never opened hold what its lots hold, each at its entry price, before the engine's first step — the books and the account then agree, and the prices the lots ask are rested by the engine.
 
 ## What a step does
@@ -108,6 +110,7 @@ An order is written in the journal before it is sent, under a name of its own (`
 - **Send in a loop.** A step that sent an action is not tried again before a while, twice as long each time, whatever it was. A broker that does not answer is asked less and less often.
 - **Give a price up for good.** A stop or a target the broker refuses to rest, or drops once resting, is said on its lot (`rest_refused`) and asked again later — after `rest_retry`, twice as long each time, a day at most: each asking is one action of the account's allowance. The lot's other price rests all the same, and what is said of the refusal is taken back once all the lot asks rests.
 - **Correct a position.** A broker holding something else than the books on a market for longer than a fill takes to show (`mismatch_grace`) is told — `position_mismatch` —, and nothing more is opened on that market (`books_in_doubt()`) until its books agree again: an opening asked there is refused, saying why. The other markets go on, and what closes goes on everywhere. What the doubt is looked into for — the market's resting orders, the account's fills — is read when it shows or changes, then less and less often.
+- **Take a settlement for a mismatch.** A broker sometimes settles a whole market — a share that splits —: it closes every position there at one price, by no order of ours, and takes every order off. Its fill says so (`settlement`): each lot held there is closed for what it still held, as of that moment (`settled`), a long and a short of one market alike. What was opened there since is left alone, however late the fill is read. Lots that offset one another are in no fill, the account holding nothing there: an application that knows of the settlement closes them with `settle_offsetting()`.
 - **Guess.** A fill of an order of the journal is that order's. A fill of no order of ours is the owner's, by hand: `manual_moved` says what the account holds beyond the lots moved by. Nothing is taken as traded by hand while an order's fate is not known.
 
 ## Pacing

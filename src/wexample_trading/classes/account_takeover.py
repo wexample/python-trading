@@ -130,6 +130,7 @@ class AccountTakeover(BaseClass):
                     fee=fill.fee,
                     feeCurrencyCode=fill.fee_currency_code,
                     realizedPnl=fill.realized_pnl,
+                    settlement=fill.settlement,
                     dateExecuted=fill.date_executed.astimezone(UTC).replace(tzinfo=None),
                     booked=True,
                 ))

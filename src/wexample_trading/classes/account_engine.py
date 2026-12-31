@@ -88,6 +88,7 @@ from wexample_trading.helper.lots import (
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+    from wexample_remote_market_broker.classes.account_fill import AccountFill
     from wexample_remote_market_broker.classes.account_order import AccountOrder
     from wexample_remote_market_broker.classes.listed_market import ListedMarket
 
@@ -134,6 +135,12 @@ class AccountEngine(BaseClass):
     else on a market for longer than a fill takes to show is told, and nothing
     more is opened on that market until its books agree — the others go on,
     and what closes goes on everywhere. Nothing is corrected.
+
+    A broker sometimes closes what is held itself, settling a whole market — a
+    share that splits. Its fill says so: every lot held there is closed at that
+    price, as of that moment, and nothing is told as wrong. Lots that offset
+    one another, the account holding nothing there, are in no fill: whoever
+    knows of the settlement says it (`settle_offsetting()`).
 
     What it has to do comes before what it checks. A step first reads what
     became of what was sent, then acts, and only then looks the account over
@@ -221,6 +228,22 @@ class AccountEngine(BaseClass):
 
     def is_paced(self) -> bool:
         return self._budget.paced(self.clock().timestamp())
+
+    def settle_offsetting(self, symbol: str, price: Decimal, at: datetime) -> int:
+        """A market settled, whose lots held then offset one another: they are
+        closed at that price, as of that moment. How many were — none where what
+        they hold does not come to nothing, a fill then says it, nor on an
+        account holding both sides, each settled by its own."""
+        if self.position_mode is PositionMode.HEDGE:
+            return 0
+        with self.sessions() as session:
+            lots = self._held_at(session, symbol, naive(at))
+            if abs(sum((lot.signed_quantity() for lot in lots), Decimal(0))) > self.settings.dust:
+                return 0
+            for lot in lots:
+                self._close_settled(session, lot, price, naive(at))
+            session.commit()
+        return len(lots)
 
     def step(self) -> None:
         """One look at what is asked, what was sent and what is held, and what brings
@@ -396,8 +419,8 @@ class AccountEngine(BaseClass):
             self.lots.close_refused(session, lot.id, reason)
             self._end_intent_of(session, order, OrderIntentStatus.REFUSED, reason, at)
         if order.purpose in RESTING_PURPOSES and lot is not None:
-            if not held.is_open() and held.filled_quantity == 0 and order.reason not in (REASON_TAKEN_OFF, REASON_REPLACED):
-                # The broker dropped it by itself: said on its lot, and rested again later if still asked.
+            if not held.is_open() and held.filled_quantity == 0 and lot.status in HELD_LOT_STATUSES and order.reason not in (REASON_TAKEN_OFF, REASON_REPLACED):
+                # The broker dropped it by itself: said on its lot, held still, and rested again later if still asked.
                 self.lots.rest_refused(session, lot.id, held.reason or "Taken off by the broker.")
                 self._wait_refused(f"rest:{lot.id}:{order.purpose}", now.timestamp())
             self._write_resting(session, lot.id)
@@ -415,6 +438,54 @@ class AccountEngine(BaseClass):
     # What is held
     def _book(self, symbol: str, side: PositionSide | None) -> str:
         return book_of(self.position_mode, symbol, side)
+
+    def _book_fills(self, session: Session, at: datetime) -> None:
+        """The fills kept and not counted in the books yet, the oldest first: one of an
+        order of the journal adds to what that order paid; one of the broker's
+        own, settling a market, closes the lots held there; one of no order of
+        ours is the account's owner's, by hand — what the account holds beyond
+        its lots moves by as much."""
+        # An order whose fate is not known may be the one a fill is of, or the one that opened a lot settled:
+        # nothing is taken as traded by hand, nor as settled, meanwhile.
+        unknown = self._journal.has_sent(session)
+        paid: set[UUID] = set()
+        for fill in self._journal.unbooked_fills(session):
+            if fill.order_id is None and fill.externalOrderId is not None:
+                order = self._journal.find_by_external_id(session, fill.externalOrderId)
+                fill.order_id = None if order is None else order.id
+            if fill.order_id is not None:
+                paid.add(fill.order_id)
+            elif unknown:
+                continue
+            elif fill.settlement:
+                for lot in self._held_at(session, fill.symbol, fill.dateExecuted):
+                    # An account holding both sides has each settled by a fill of its own.
+                    if self.position_mode is not PositionMode.HEDGE or lot.is_long() == (fill.side == FillSide.SELL.value):
+                        self._close_settled(session, lot, Decimal(fill.price), fill.dateExecuted)
+            else:
+                moved = Decimal(fill.quantity) if fill.side == FillSide.BUY.value else -Decimal(fill.quantity)
+                self.lots.manual_moved(session, self.account, fill.symbol, None, moved, Decimal(fill.price), at)
+            fill.booked = True
+        session.flush()
+        for order_id in paid:
+            order = self._journal.find_order(session, order_id)
+            order.fees = self._journal.fees_of_order(session, order_id)
+            session.flush()
+            if order.subject is not None:
+                self.lots.fees(session, order.subject, self._journal.fees_of_subject(session, order.subject))
+
+    def _close_settled(self, session: Session, lot: Lot, price: Decimal, at: datetime) -> None:
+        """A lot of a market its broker settled, whoever opened it: closed for what it still held."""
+        self.lots.settled(session, lot.id, average_price([*self._closed_of(session, lot.id), (lot.quantity, price)]), at)
+        self.logger.info("Lot %s closed by its broker, which settled %s at %s.", lot.id, lot.symbol, price)
+
+    def _closed_of(self, session: Session, lot_id: str) -> list[tuple[Decimal, Decimal]]:
+        """What the orders closing a lot were filled for so far, each at its average price."""
+        return [
+            (Decimal(sent.filledQuantity), Decimal(sent.averagePrice))
+            for sent in self._journal.orders_of(session, lot_id)
+            if sent.purpose in CLOSING_PURPOSES and sent.averagePrice is not None and Decimal(sent.filledQuantity or 0) > 0
+        ]
 
     def _differing(self, held: dict[str, Decimal]) -> dict[str, tuple[Decimal, Decimal]]:
         """The books the broker holds otherwise than they say: what it holds, what they say."""
@@ -512,6 +583,42 @@ class AccountEngine(BaseClass):
         return True
 
     # What was sent
+    def _keep_fills(self, session: Session, fills: list[AccountFill]) -> None:
+        """What the broker filled, written as it says it, each once."""
+        known = self._journal.known_fill_ids(session, [fill.external_id for fill in fills])
+        for fill in fills:
+            if fill.external_id in known:
+                continue
+            known.add(fill.external_id)
+            named = None if fill.client_order_id is None else self._journal.find_by_client_order_id(session, fill.client_order_id)
+            session.add(Fill(
+                account=self.account,
+                order_id=None if named is None else named.id,
+                externalId=fill.external_id,
+                externalOrderId=fill.order_id,
+                symbol=fill.symbol,
+                side=fill.side.value,
+                quantity=fill.quantity,
+                price=fill.price,
+                fee=fill.fee,
+                feeCurrencyCode=fill.fee_currency_code,
+                realizedPnl=fill.realized_pnl,
+                settlement=fill.settlement,
+                dateExecuted=naive(fill.date_executed),
+                booked=False,
+            ))
+
+    def _held_at(self, session: Session, symbol: str, at: datetime) -> list[Lot]:
+        """The lots of a market held when its broker settled it: a long and a short
+        both, the account holding but their sum there. One whose entry was sent
+        since is of the market reopened, and left out: a settlement may be
+        known long after, by an engine that was down."""
+        return [
+            lot for lot in self.lots.find_working(session, self.account)
+            if lot.symbol == symbol and lot.status in HELD_LOT_STATUSES and lot.quantity
+            and not any(order.purpose == OrderPurpose.ENTRY.value and order.dateCreated > at for order in self._journal.orders_of(session, lot.id))
+        ]
+
     def _look_over(self, now: datetime) -> None:
         """The account looked over, each when it is time to: what the broker holds
         against the books, every order resting there against the journal.
@@ -586,63 +693,31 @@ class AccountEngine(BaseClass):
         self._answered()
         return result
 
+    def _read_back(self, symbols: set[str], now: datetime) -> None:
+        """Every order that may still be at the broker on those markets, read back there."""
+        with self.sessions() as session:
+            live = [order.id for order in self._journal.live_orders(session) if order.symbol in symbols]
+        for order_id in live:
+            self._read_order(order_id, now)
+
     def _read_fills(self, now: datetime) -> None:
-        """The account's fills since the last one kept, each written once; then those
-        not counted yet: one of an order of the journal adds to what that order
-        paid, one of no order of ours is the account's owner's, by hand — what
-        the account holds beyond its lots moves by as much."""
+        """The account's fills since the last one kept, each written once, then those
+        not counted yet counted. One settling a market has its orders read back
+        first: a stop filled just before took its part of what was held."""
         self._fills_due = False
         if not isinstance(self.broker, AbstractFillReader):
             return
-        at = naive(now)
         with self.sessions() as session:
             last = self._journal.last_fill_at(session)
         since = (last.replace(tzinfo=UTC) if last is not None else self._started_at) - timedelta(seconds=self.settings.fills_overlap)
         fills = self._reach(lambda: self.broker.read_fills(since))
         with self.sessions() as session:
-            known = self._journal.known_fill_ids(session, [fill.external_id for fill in fills])
-            for fill in fills:
-                if fill.external_id in known:
-                    continue
-                known.add(fill.external_id)
-                named = None if fill.client_order_id is None else self._journal.find_by_client_order_id(session, fill.client_order_id)
-                session.add(Fill(
-                    account=self.account,
-                    order_id=None if named is None else named.id,
-                    externalId=fill.external_id,
-                    externalOrderId=fill.order_id,
-                    symbol=fill.symbol,
-                    side=fill.side.value,
-                    quantity=fill.quantity,
-                    price=fill.price,
-                    fee=fill.fee,
-                    feeCurrencyCode=fill.fee_currency_code,
-                    realizedPnl=fill.realized_pnl,
-                    dateExecuted=naive(fill.date_executed),
-                    booked=False,
-                ))
-            session.flush()
-            # An order whose fate is not known may be the one a fill is of: nothing is taken as traded by hand meanwhile.
-            unsettled = self._journal.has_sent(session)
-            paid: set[UUID] = set()
-            for fill in self._journal.unbooked_fills(session):
-                if fill.order_id is None and fill.externalOrderId is not None:
-                    order = self._journal.find_by_external_id(session, fill.externalOrderId)
-                    fill.order_id = None if order is None else order.id
-                if fill.order_id is not None:
-                    fill.booked = True
-                    paid.add(fill.order_id)
-                elif not unsettled:
-                    moved = Decimal(fill.quantity) if fill.side == FillSide.BUY.value else -Decimal(fill.quantity)
-                    self.lots.manual_moved(session, self.account, fill.symbol, None, moved, Decimal(fill.price), at)
-                    fill.booked = True
-            session.flush()
-            for order_id in paid:
-                order = self._journal.find_order(session, order_id)
-                order.fees = self._journal.fees_of_order(session, order_id)
-                session.flush()
-                if order.subject is not None:
-                    self.lots.fees(session, order.subject, self._journal.fees_of_subject(session, order.subject))
+            self._keep_fills(session, fills)
+            session.commit()
+            settled = {fill.symbol for fill in self._journal.unbooked_fills(session) if fill.settlement}
+        self._read_back(settled, now)
+        with self.sessions() as session:
+            self._book_fills(session, naive(now))
             session.commit()
 
     def _read_order(self, order_id: UUID, now: datetime) -> None:
@@ -671,12 +746,7 @@ class AccountEngine(BaseClass):
         left = lot.quantity - gained
         if left <= self.settings.dust:
             left = Decimal(0)
-        closed = [
-            (Decimal(sent.filledQuantity), Decimal(sent.averagePrice))
-            for sent in self._journal.orders_of(session, lot.id)
-            if sent.purpose in CLOSING_PURPOSES and sent.averagePrice is not None and Decimal(sent.filledQuantity or 0) > 0
-        ]
-        self.lots.exited(session, lot.id, left, average_price(closed), at)
+        self.lots.exited(session, lot.id, left, average_price(self._closed_of(session, lot.id)), at)
         if left == 0:
             self._end_intent_of(session, order, OrderIntentStatus.DONE, None, at)
 
@@ -980,11 +1050,7 @@ class AccountEngine(BaseClass):
         differing = self._differing(held)
         due = {book for book, difference in differing.items() if self._to_examine(book, difference, stamp)}
         if due:
-            symbols = {book.split("|")[0] for book in due}
-            with self.sessions() as session:
-                resting = [order.id for order in self._journal.live_orders(session) if order.symbol in symbols]
-            for order_id in resting:
-                self._read_order(order_id, now)
+            self._read_back({book.split("|")[0] for book in due}, now)
             self._read_fills(now)
             differing = self._differing(held)
             for book in due & differing.keys():

@@ -1,7 +1,7 @@
 {
     "name": "fill",
     "type": "class",
-    "description": "One execution on an account, as its broker reported it\n(symfony-remote-market-broker's `AccountFill`), kept by the account's\nengine: every one of them, whoever placed its order. One of an order of the\njournal says which (`order`); one without is the account's owner's, by hand\nat the broker — what the account holds beyond what the engine sent.\n`externalId` is the broker's own: a fill read twice is written once.\nExported with its table and columns (assets/data/entity/fill.json):\nwexample-trading writes it through the entity it generates from it.",
+    "description": "One execution on an account, as its broker reported it\n(symfony-remote-market-broker's `AccountFill`), kept by the account's\nengine: every one of them, whoever placed its order. One of an order of the\njournal says which (`order`); one without is the account's owner's, by hand\nat the broker — what the account holds beyond what the engine sent —, or the\nbroker's own, closing what was held as it settled the market (`settlement`).\n`externalId` is the broker's own: a fill read twice is written once.\nExported with its table and columns (assets/data/entity/fill.json):\nwexample-trading writes it through the entity it generates from it.",
     "properties": [
         {
             "name": "id",
@@ -217,6 +217,23 @@
                 "id": false,
                 "generated": false
             }
+        },
+        {
+            "name": "settlement",
+            "type": "bool",
+            "default": false,
+            "orm": {
+                "kind": "field",
+                "column": "settlement",
+                "type": "boolean",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "options": {
+                    "default": false
+                }
+            }
         }
     ],
     "methods": [
@@ -375,6 +392,13 @@
             "return": {
                 "type": "bool"
             }
+        },
+        {
+            "type": "method",
+            "name": "isSettlement",
+            "return": {
+                "type": "bool"
+            }
         }
     ],
     "orm": {
@@ -530,6 +554,18 @@
                 "unique": false,
                 "id": false,
                 "generated": false
+            },
+            "settlement": {
+                "kind": "field",
+                "column": "settlement",
+                "type": "boolean",
+                "nullable": false,
+                "unique": false,
+                "id": false,
+                "generated": false,
+                "options": {
+                    "default": false
+                }
             }
         },
         "associations": {

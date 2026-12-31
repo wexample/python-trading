@@ -51,6 +51,9 @@ class FillGenerated:
     def realizedPnl(cls) -> Mapped[object]:
         return mapped_column('realized_pnl', Numeric(36, 18), nullable=True)
     @declared_attr
+    def settlement(cls) -> Mapped[object]:
+        return mapped_column(Boolean, nullable=False)
+    @declared_attr
     def side(cls) -> Mapped[object]:
         return mapped_column(String(8), nullable=False)
     @declared_attr

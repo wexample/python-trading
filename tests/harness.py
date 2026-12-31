@@ -73,6 +73,7 @@ class LotRow(AbstractEntity):
     resting_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     resting_stop: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
     resting_target: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
+    settled: Mapped[bool] = mapped_column(Boolean, default=False)
     side: Mapped[str] = mapped_column(String(8))
     status: Mapped[str] = mapped_column(String(16))
     stop_price: Mapped[Decimal | None] = mapped_column(Numeric(36, 18), nullable=True)
@@ -153,6 +154,10 @@ class SqlLotStore(AbstractLotStore):
     def resting(self, session: Any, lot_id: str, stop: Decimal | None, target: Decimal | None) -> None:
         row = self._row(session, lot_id)
         row.resting_stop, row.resting_target = stop, target
+
+    def settled(self, session: Any, lot_id: str, price: Decimal, at: datetime) -> None:
+        row = self._row(session, lot_id)
+        row.status, row.exit_price, row.date_closed, row.settled, row.error, row.resting_error = "closed", price, at, True, None, None
 
 
 class Clock:
