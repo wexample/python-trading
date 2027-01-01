@@ -99,6 +99,17 @@ def test_a_stop_filled_just_before_the_settlement_is_counted_first(account: Harn
     assert account.codes("anomaly") == []
 
 
+def test_an_account_holding_both_sides_has_each_settled_by_its_own_fill(make) -> None:
+    account = make(position_mode=PositionMode.HEDGE)
+    long, short = account.opened("BTC", "long", "50"), account.opened("BTC", "short", "30")
+
+    account.paper.settle_market("BTC", Decimal("104"))
+    account.run(5)
+
+    assert [(account.lot(lot_id).status, near(account.lot(lot_id).exit_price)) for lot_id in (long, short)] == [("closed", Decimal("104"))] * 2
+    assert [(fill.side, fill.settlement, fill.booked) for fill in account.fills() if fill.settlement] == [("sell", True, True), ("buy", True, True)]
+
+
 def test_lots_that_offset_one_another_are_in_no_fill_and_closed_once_told(account: Harness) -> None:
     long, short = account.opened("BTC", "long", "50", stop="95"), account.opened("BTC", "short", "50")
     elsewhere = account.opened("ETH", "long", "30")
@@ -135,14 +146,3 @@ def test_two_sides_of_one_size_each_held_for_itself_offset_nothing(make) -> None
 
     assert account.engine.settle_offsetting("BTC", Decimal("104"), account.clock.now) == 0
     assert [account.lot(lot_id).status for lot_id in (long, short)] == ["open", "open"]
-
-
-def test_an_account_holding_both_sides_has_each_settled_by_its_own_fill(make) -> None:
-    account = make(position_mode=PositionMode.HEDGE)
-    long, short = account.opened("BTC", "long", "50"), account.opened("BTC", "short", "30")
-
-    account.paper.settle_market("BTC", Decimal("104"))
-    account.run(5)
-
-    assert [(account.lot(lot_id).status, near(account.lot(lot_id).exit_price)) for lot_id in (long, short)] == [("closed", Decimal("104"))] * 2
-    assert [(fill.side, fill.settlement, fill.booked) for fill in account.fills() if fill.settlement] == [("sell", True, True), ("buy", True, True)]

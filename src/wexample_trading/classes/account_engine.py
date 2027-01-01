@@ -582,6 +582,17 @@ class AccountEngine(BaseClass):
         )
         return True
 
+    def _held_at(self, session: Session, symbol: str, at: datetime) -> list[Lot]:
+        """The lots of a market held when its broker settled it: a long and a short
+        both, the account holding but their sum there. One whose entry was sent
+        since is of the market reopened, and left out: a settlement may be
+        known long after, by an engine that was down."""
+        return [
+            lot for lot in self.lots.find_working(session, self.account)
+            if lot.symbol == symbol and lot.status in HELD_LOT_STATUSES and lot.quantity
+            and not any(order.purpose == OrderPurpose.ENTRY.value and order.dateCreated > at for order in self._journal.orders_of(session, lot.id))
+        ]
+
     # What was sent
     def _keep_fills(self, session: Session, fills: list[AccountFill]) -> None:
         """What the broker filled, written as it says it, each once."""
@@ -607,17 +618,6 @@ class AccountEngine(BaseClass):
                 dateExecuted=naive(fill.date_executed),
                 booked=False,
             ))
-
-    def _held_at(self, session: Session, symbol: str, at: datetime) -> list[Lot]:
-        """The lots of a market held when its broker settled it: a long and a short
-        both, the account holding but their sum there. One whose entry was sent
-        since is of the market reopened, and left out: a settlement may be
-        known long after, by an engine that was down."""
-        return [
-            lot for lot in self.lots.find_working(session, self.account)
-            if lot.symbol == symbol and lot.status in HELD_LOT_STATUSES and lot.quantity
-            and not any(order.purpose == OrderPurpose.ENTRY.value and order.dateCreated > at for order in self._journal.orders_of(session, lot.id))
-        ]
 
     def _look_over(self, now: datetime) -> None:
         """The account looked over, each when it is time to: what the broker holds
